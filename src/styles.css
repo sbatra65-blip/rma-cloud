@@ -993,3 +993,8 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 .convpart input, .convpart select { width: 100%; min-width: 0; }
 .convpreview { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-top: 12px; background: #fff; overflow-x: auto; }
 @media (max-width: 760px) { .convpart { grid-template-columns: 1fr 1fr auto; } .convpart .cp-wide { grid-column: 1 / 3; } .convpart .cp-del { grid-column: 3; } }
+
+/* More page: long descriptions wrap inside the card instead of running off the edge. */
+.moreitem { grid-template-columns: auto minmax(0, 1fr) !important; }
+.moreitem > span { min-width: 0; }
+.moreitem .meta { white-space: normal; overflow: visible; text-overflow: clip; display: block; line-height: 1.35; overflow-wrap: anywhere; }

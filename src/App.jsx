@@ -253,11 +253,11 @@ function More({ user, boot, onLogout }) {
       <div className="page-head"><div><h1>More</h1><p className="muted">{user.company.name} · {user.role}</p></div></div>
       <div className="tlist">
         {items.map(([to, icon, label, sub]) => (
-          <Link key={to} to={to} className="tcard" style={{ '--c': 'var(--line)', gridTemplateColumns: 'auto 1fr', display: 'grid', alignItems: 'center', gap: 14 }}>
+          <Link key={to} to={to} className="tcard moreitem" style={{ '--c': 'var(--line)', gridTemplateColumns: 'auto 1fr', display: 'grid', alignItems: 'center', gap: 14 }}>
             <Icon name={icon} /><span><h3>{label}</h3><span className="meta">{sub}</span></span>
           </Link>
         ))}
-        <a href="/help" className="tcard" style={{ '--c': 'var(--line)', gridTemplateColumns: 'auto 1fr', display: 'grid', alignItems: 'center', gap: 14 }}>
+        <a href="/help" className="tcard moreitem" style={{ '--c': 'var(--line)', gridTemplateColumns: 'auto 1fr', display: 'grid', alignItems: 'center', gap: 14 }}>
           <Icon name="help" /><span><h3>User guide</h3><span className="meta">Every screen explained step by step, with pictures</span></span>
         </a>
         <button className="btn ghost block" onClick={onLogout}><Icon name="logout" size={18} /> Log out</button>
