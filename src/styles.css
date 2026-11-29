@@ -998,3 +998,11 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 .moreitem { grid-template-columns: auto minmax(0, 1fr) !important; }
 .moreitem > span { min-width: 0; }
 .moreitem .meta { white-space: normal; overflow: visible; text-overflow: clip; display: block; line-height: 1.35; overflow-wrap: anywhere; }
+
+/* Dashboard: draft RMAs waiting (bulk photos) */
+.draftcard { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 14px 16px; margin-bottom: 16px;
+  border: 1px solid var(--line); border-left: 4px solid var(--amber); border-radius: var(--radius-lg); background: var(--surface); color: inherit; text-decoration: none; }
+.draftcard:hover { border-color: var(--amber); }
+.draftcard .dc-icon { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--amber-tint); color: var(--amber); }
+.draftcard .dc-text { display: grid; gap: 2px; min-width: 0; }
+@media (max-width: 560px) { .draftcard { grid-template-columns: auto minmax(0, 1fr); } .draftcard .dc-go { grid-column: 1 / -1; justify-self: start; } }

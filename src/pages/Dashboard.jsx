@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { get, qs } from '../api.js';
 import { CoverNote } from './CarePackLink.jsx';
 import { CompanyLogo, CountUp, ErrorPanel, FLOW, Icon, Link, SHORT, ShowToggle, Skeleton, Status, ago, can, navigate, useLoad, useShow } from '../ui.jsx';
@@ -11,6 +11,10 @@ const STAGE_COLOR = {
 export default function Dashboard({ user, boot }) {
   const [show] = useShow();
   const [d, reload, error] = useLoad(() => get(`/api/dashboard?show=${show}`), [show]);
+  // Draft RMAs from photo zips waiting to be accepted (only for people who can use bulk photos).
+  const bulkOn = boot.settings?.bulk_photos !== false && can.edit(user) && user.bulkPhotos !== false;
+  const [drafts, setDrafts] = useState(0);
+  useEffect(() => { if (bulkOn) get('/api/drafts/count').then((r) => setDrafts(r.n || 0)).catch(() => {}); }, [bulkOn]);
   if (error && !d) return <ErrorPanel error={error} retry={reload} />;
   if (!d) return <Skeleton rows={6} />;
   const hour = new Date().getHours();
@@ -32,6 +36,15 @@ export default function Dashboard({ user, boot }) {
           {can.edit(user) && <Link to="/rma/new" className="btn primary wide-only"><Icon name="plus" size={18} /> New RMA</Link>}
         </div>
       </div>
+
+      {drafts > 0 && (
+        <Link to="/drafts" className="draftcard" aria-label={`${drafts} draft RMA${drafts === 1 ? '' : 's'} waiting — review`}>
+          <span className="dc-icon"><Icon name="edit" size={22} /></span>
+          <span className="dc-text"><b>{drafts} draft RMA{drafts === 1 ? '' : 's'} waiting</b>
+            <span className="small muted">Made from photo zips, not yet accepted — no RMA number and the customer is not told until you accept.</span></span>
+          <span className="btn primary small dc-go">Review →</span>
+        </Link>
+      )}
 
       <section className="pipe" aria-labelledby="pipe-h">
         <div className="head">
