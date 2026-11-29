@@ -19,7 +19,9 @@ const INVITE_DAYS = 7;
 
 export const ROLES = ['Admin', 'Manager', 'Technician', 'Viewer'];
 // Optional parts of the app a service provider can switch on or off per company. RMA itself is always on.
-export const MODULES = ['carepack', 'zoho', 'batches', 'import', 'reports'];
+export const MODULES = ['carepack', 'zoho', 'batches', 'import', 'reports', 'conversions'];
+// Modules added after companies already exist: on for them unless switched off ("-name" in the stored list).
+export const NEW_MODULES = ['conversions'];
 const COMPANY_COLS = [
   ['contact_name', 'TEXT'], ['contact_email', 'TEXT'], ['contact_phone', 'TEXT'], ['address', 'TEXT'], ['gstin', 'TEXT'], ['notes', 'TEXT'],
   ['max_users', 'INTEGER NOT NULL DEFAULT 0'], ['max_concurrent', 'INTEGER NOT NULL DEFAULT 0'], ['valid_until', 'TEXT'], ['modules', 'TEXT'],
@@ -124,7 +126,7 @@ export class Directory extends DurableObject {
   modulesOf(c) {
     try {
       const m = JSON.parse(c?.modules || 'null');
-      return Array.isArray(m) ? MODULES.filter((x) => m.includes(x)) : [...MODULES];
+      return Array.isArray(m) ? MODULES.filter((x) => m.includes(x) || (NEW_MODULES.includes(x) && !m.includes(`-${x}`))) : [...MODULES];
     } catch { return [...MODULES]; }
   }
   idleFor(c) {
@@ -1128,7 +1130,9 @@ export class Directory extends DurableObject {
     };
   }
   cFields(d) {
-    const mods = Array.isArray(d.modules) ? MODULES.filter((m) => d.modules.includes(m)) : [...MODULES];
+    const on = Array.isArray(d.modules) ? MODULES.filter((m) => d.modules.includes(m)) : [...MODULES];
+    // Remember new modules switched off, so they are not switched back on by default.
+    const mods = [...on, ...NEW_MODULES.filter((m) => !on.includes(m)).map((m) => `-${m}`)];
     return {
       contact_name: d.contactName || null, contact_email: d.contactEmail || null, contact_phone: d.contactPhone || null, address: d.address || null,
       gstin: d.gstin || null, notes: d.notes || null, max_users: Number(d.maxUsers) || 0, max_concurrent: Number(d.maxConcurrent) || 0,

@@ -1,0 +1,51 @@
+# Roll the website back to a saved backup — GitHub → Actions → "Roll back the website" → Run workflow.
+# 1. Saves the code as it is now on a new branch backup/before-rollback-<date-time> (so the rollback can be undone).
+# 2. Makes main the same as the chosen backup branch and pushes it; Cloudflare then builds and deploys it (2–3 min).
+# Data is not touched: tables added by newer versions stay in the database and the older code ignores them.
+# To undo a rollback, run this again and choose the backup/before-rollback-… branch it made.
+name: Roll back the website
+
+on:
+  workflow_dispatch:
+    inputs:
+      backup:
+        description: 'Backup branch to go back to (e.g. backup/before-conversions, backup/before-bulk-photos)'
+        required: true
+        default: 'backup/before-conversions'
+      confirm:
+        description: 'Type ROLLBACK to confirm'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check confirmation
+        if: ${{ inputs.confirm != 'ROLLBACK' }}
+        run: |
+          echo "::error::Type ROLLBACK in the confirm box to roll back."
+          exit 1
+      - uses: actions/checkout@v4
+        with: { ref: main, fetch-depth: 0 }
+      - name: Roll back
+        env:
+          BACKUP: ${{ inputs.backup }}
+        run: |
+          set -e
+          case "$BACKUP" in backup/*) ;; *) echo "::error::Choose a branch that starts with backup/"; exit 1;; esac
+          git fetch origin "$BACKUP"
+          git config user.name "TrackMyRMA rollback"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          stamp=$(TZ=Asia/Kolkata date +%Y%m%d-%H%M)
+          git push origin "HEAD:refs/heads/backup/before-rollback-$stamp"
+          # Make every file the same as in the backup, but keep these build/rollback workflows as they are now.
+          git read-tree -u --reset "origin/$BACKUP"
+          git checkout "origin/main" -- .github
+          if git diff --cached --quiet; then echo "main already matches $BACKUP — nothing to do."; exit 0; fi
+          git commit -m "Roll back website to $BACKUP" -m "Previous code saved on backup/before-rollback-$stamp."
+          git push origin HEAD:main
+          echo "### Rolled back to \`$BACKUP\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Cloudflare deploys it in 2–3 minutes. To undo, run this workflow again with **backup/before-rollback-$stamp**." >> "$GITHUB_STEP_SUMMARY"

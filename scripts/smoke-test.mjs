@@ -333,6 +333,70 @@ ok(r.data.on === true, 'switched back on for that login');
 r = await owner('DELETE', `/api/rma/${fromDraft}`);
 ok(r.status === 200, 'RMA from draft deleted (test clean-up)');
 
+console.log('Printer conversions');
+r = await owner('GET', '/api/conversions');
+ok(r.status === 200 && Array.isArray(r.data.rows), 'conversions module on by default');
+r = await owner('POST', '/api/masters/vendors', { name: 'Demo Distribution Pvt Ltd', gstin: '07AAACD1234F1Z5', email: 'sales@demo-dist.example' });
+const vend = r.data.vendors?.find((v) => v.name === 'Demo Distribution Pvt Ltd');
+ok(r.status === 200 && vend, 'vendor added in Masters');
+r = await owner('POST', '/api/conversions/vendors', { record: { name: 'demo distribution pvt ltd' } });
+ok(r.data.vendor.id === vend.id, 'quick add returns the existing vendor (same name)');
+r = await owner('POST', '/api/conversions/vendors', { record: { name: 'Parts Hub' } });
+const vParts = r.data.vendor;
+r = await owner('POST', '/api/conversions', { conversion: { done_date: '2026-11-20', types: [] }, printers: [{ printer_sn: 'CNV-TEST-1', model_from: 'T6204e' }] });
+ok(r.status === 422 && r.data.fields?.types, 'conversion needs a type');
+const convBody = {
+  conversion: { done_date: '2026-11-20', types: ['Model change', 'Resolution change', 'RFID added'], oem_ref: '' },
+  printers: [
+    { printer_sn: 'T6EVTEST0001', model_from: 'T6204e', model_to: 'T6304e', vendor_id: vend.id, purchase_invoice_no: 'DD/101/26-27', purchase_invoice_date: '2026-11-13',
+      parts: [{ action: 'REPLACED', part: 'Print head', old_sn: 'HD200A', old_spec: '200dpi', new_sn: 'HD300A', new_spec: '300dpi', source_vendor_id: vParts.id },
+        { action: 'ADDED', part: 'RFID module', new_sn: 'RF0001', new_spec: 'RFID', source_vendor_id: vParts.id }] },
+    { printer_sn: 'T6EVTEST0002', model_from: 'T6204e', model_to: 'T6304e', vendor_id: vend.id, purchase_invoice_no: 'DD/101/26-27', purchase_invoice_date: '2026-11-13',
+      parts: [{ action: 'REPLACED', part: 'Print head', old_sn: 'HD200B', new_sn: 'HD300B', new_spec: '300dpi' }] },
+  ],
+};
+r = await owner('POST', '/api/conversions', { ...convBody, printers: [convBody.printers[0], { ...convBody.printers[0] }] });
+ok(r.status === 422, 'same printer twice in one conversion refused');
+r = await owner('POST', '/api/conversions', convBody);
+ok(r.status === 200 && /^CNV-2611-\d{4}$/.test(r.data.conversion.conv_no) && r.data.conversion.printers.length === 2 && r.data.conversion.status === 'DONE', 'conversion saved with number', JSON.stringify(r.data).slice(0, 300));
+const conv = r.data.conversion;
+ok(conv.printers[0].vendor_name === 'Demo Distribution Pvt Ltd' && conv.printers[0].parts[1].source_name === 'Parts Hub', 'supplier and part source names stored');
+r = await owner('GET', '/api/conversions/serial?sn=t6ev-test-0001');
+ok(r.data.last?.model_to === 'T6304e' && r.data.purchase?.purchase_invoice_no === 'DD/101/26-27' && r.data.model === 'T6304e', 'serial lookup: converted model and supplier invoice remembered');
+r = await owner('POST', '/api/conversions/check', { printers: [{ printer_sn: 'T6EVTEST0001', model_from: 'T6204e', model_to: 'T6304e', parts: [{ new_sn: 'HD300B' }] }] });
+const cn = r.data.printers[0].notes.map((n) => n.text).join(' | ');
+ok(/Already converted to T6304e/.test(cn) && /HD300B is already recorded/.test(cn), 'check warns: already converted, part serial used on another printer', cn);
+r = await owner('GET', `/api/conversions/${conv.id}/email`);
+ok(r.status === 200 && r.data.subject === 'Printer T6204e Printer Converted to T6304e and RFID_T6EVTEST0001,T6EVTEST0002' && /Sir,/.test(r.data.intro), 'email subject and intro like the hand-written ones', r.data.subject);
+r = await owner('POST', `/api/conversions/${conv.id}/email/preview`, { intro: 'Sir,', closing: 'Regards' });
+ok(r.data.cols[0] === 'MODEL - ORIGINAL' && r.data.cols.includes('RFID INSTALLED S/NO') && r.data.rows[0].includes('HD300A (300dpi)') && r.data.rows[0].includes('RF0001 (RFID)')
+  && r.data.rows[0].includes('20-11-2026') === false && r.data.rows[0].includes('13-11-2026') && /<table/.test(r.data.html), 'email table: columns, part serials with spec, invoice date', JSON.stringify(r.data.rows[0]));
+r = await owner('POST', `/api/conversions/${conv.id}/email/send`, { to: 'oem@tsc.example, service@partner.example', cc: 'boss@demo.example', subject: 'Conversion test', intro: 'Sir,', closing: 'Regards\nOwner' });
+// Local tests run without an email key: the send reaches the mail step and reports it (full send checked with the mail mock).
+ok(r.status === 502 && /RESEND_API_KEY/.test(r.data.error), 'send from the app reaches the mail service', JSON.stringify(r.data));
+r = await owner('POST', `/api/conversions/${conv.id}/email/send`, { to: 'not-an-email', subject: 'x' });
+ok(r.status === 422, 'bad recipient refused');
+r = await owner('POST', `/api/conversions/${conv.id}/email/own`, { to: 'oem@tsc.example, service@partner.example', cc: 'boss@demo.example', subject: 'Conversion test', closing: 'Regards\nOwner' });
+ok(r.status === 200 && r.data.conversion.status === 'SENT' && r.data.conversion.email_count === 1 && r.data.conversion.email_how === 'own', 'sent from own mailbox recorded, status Sent');
+r = await owner('POST', '/api/conversions', { ...convBody, printers: [{ ...convBody.printers[0], printer_sn: 'T6EVTEST0003', parts: [{ action: 'ADDED', part: 'RFID module', new_sn: 'RF0003' }] }] });
+const conv2 = r.data.conversion;
+r = await owner('GET', `/api/conversions/${conv2.id}/email`);
+ok(r.data.to === 'oem@tsc.example, service@partner.example' && r.data.cc === 'boss@demo.example' && r.data.closing === 'Regards\nOwner', 'next email: recipients and signature from the last one');
+r = await owner('POST', `/api/conversions/${conv2.id}/email/own`, { to: r.data.to, subject: 'x' });
+ok(r.data.conversion.status === 'SENT', 'second conversion marked sent');
+r = await owner('POST', `/api/conversions/${conv.id}/ack`, { ack_ref: 'TSC-ACK-77' });
+ok(r.data.conversion.status === 'CLOSED', 'OEM acknowledgement closes the conversion');
+r = await owner('GET', '/api/devices/history?sn=T6EVTEST0001');
+ok(r.data.conversions?.length === 1 && r.data.summary.currentModel === 'T6304e', 'device history shows the conversion and current model');
+r = await owner('POST', '/api/rma', { ticket: { ...base, printer_sn: 'T6EVTEST0001', faulty_part: 'Head', faulty_part_sn: 'HD200A' } });
+ok(r.status === 409 && r.data.code === 'part_serial_mismatch' && /HD300A/.test(r.data.error), 'RMA expects the head fitted by the conversion', r.data.error);
+r = await owner('GET', '/api/conversions?q=HD300B');
+ok(r.data.rows.length === 1 && r.data.rows[0].id === conv.id, 'search by head serial');
+r = await owner('DELETE', `/api/masters/vendors/${vend.id}`);
+ok(r.status === 409, 'vendor in use cannot be deleted');
+r = await owner('DELETE', `/api/conversions/${conv2.id}`);
+ok(r.status === 200, 'conversion deleted');
+
 console.log('Dashboard, reminders, import, masters');
 r = await owner('GET', '/api/dashboard');
 ok(r.status === 200 && r.data.total === 3 && r.data.counts.CLOSED === 1, 'dashboard counts', r.data?.counts);
@@ -644,7 +708,7 @@ ok(r.data.company.online === 1 && r.data.sessions.length === 1, 'console sees 1 
 console.log('Free trial company');
 r = await opc('POST', '/api/console/companies', { company: { name: 'Trial Traders', code: 'TRL', plan: 'trial', maxUsers: 10, modules: ['batches'] }, admin: { name: 'Tara', email: 'tara@trl.example' } });
 const trlId = r.data.company.id;
-ok(r.status === 200 && r.data.company.plan === 'trial' && r.data.company.daysLeft === 30 && r.data.company.maxUsers === 3 && r.data.company.modules.length === 5, 'trial: 30 days, all modules, 3 users', r.data.company);
+ok(r.status === 200 && r.data.company.plan === 'trial' && r.data.company.daysLeft === 30 && r.data.company.maxUsers === 3 && r.data.company.modules.length === 6, 'trial: 30 days, all modules, 3 users', r.data.company);
 { const tara = client('Chrome on Mac');
   const tok = decodeURIComponent(r.data.link.split('token=')[1]);
   r = await tara('POST', '/api/auth/invite/accept', { token: tok, password: PW2, confirm: PW2 });
@@ -754,6 +818,7 @@ ok(r.status === 200 && r.data.user.company.code === 'INF', 'INF session unaffect
 const y = new Date(Date.now() - 86400000 + 19800000).toISOString().slice(0, 10);
 r = await opc('POST', `/api/console/companies/${scpId}`, { name: 'Sister Concern Pvt Ltd', ticketPrefix: 'SCP', maxUsers: 2, maxConcurrent: 1, modules: ['batches'], validUntil: y });
 ok(r.status === 200 && r.data.access === 'readonly' && !r.data.expired, 'access date passed: read-only grace, not locked');
+ok(Array.isArray(r.data.modules) && r.data.modules.join() === 'batches', 'new module switched off in the console stays off', JSON.stringify(r.data.modules));
 r = await third('GET', '/api/auth/me');
 ok(r.status === 200 && r.data.user.company.billing.access === 'readonly' && r.data.user.company.billing.readOnlyUntil, 'read-only: still signed in, app told why');
 r = await third('GET', '/api/rma');

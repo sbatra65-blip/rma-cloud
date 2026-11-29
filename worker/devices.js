@@ -119,6 +119,9 @@ export const deviceMethods = {
       .map((t) => ({ ...t, role: normSn(t.received_part_sn || '')?.replace(/[^A-Z0-9]/g, '') === alnum ? 'received' : 'faulty' }));
     let cover = null;
     try { cover = this.cpFindSerial(user, { sn: key, loose: false }).device || null; } catch { /* care packs off */ }
+    // Conversions / upgrades done on this printer (model change, new head, RFID…).
+    let conversions = [];
+    try { conversions = this.convForSerial(key); } catch { /* none */ }
     const parts = {};
     for (const t of tickets) {
       const p = String(t.faulty_part || 'Not set').trim();
@@ -142,10 +145,12 @@ export const deviceMethods = {
         missingReceived: tickets.filter((t) => RECEIVED_STAGES.includes(t.status) && !t.received_part_sn).length,
         // The head now in the printer: the last head received back from the OEM for it.
         currentHead: [...tickets].reverse().find((t) => isHeadPart(t.faulty_part) && t.received_part_sn) || null,
+        currentModel: conversions.length ? conversions[conversions.length - 1].model_to || null : null,
         parts: Object.entries(parts).sort((a, b) => b[1] - a[1]).map(([part, n]) => ({ part, n })),
       },
       tickets: tickets.map((t) => ({ ...t, days: days(t), head: isHeadPart(t.faulty_part), canReceive: RECEIVED_STAGES.includes(t.status) })),
       asPart,
+      conversions,
       cover,
     };
   },
@@ -159,11 +164,17 @@ export const deviceMethods = {
       FROM tickets WHERE printer_sn_norm = ? AND id != ? AND received_part_sn_norm IS NOT NULL ORDER BY COALESCE(received_part_at, created_at) DESC LIMIT 50`,
       printer_sn_norm, Number(excludeId) || 0)
       .find((t) => (head ? isHeadPart(t.faulty_part) : String(t.faulty_part || '').toLowerCase().replace(/[^a-z0-9]/g, '') === key));
-    if (!prev) return null;
+    // A part fitted by a conversion (e.g. a new 300 dpi head) after the last RMA counts as the part in the printer now.
+    let conv = null;
+    try { conv = this.convLastPart(printer_sn_norm, faulty_part); } catch { /* no conversions */ }
+    const prevAt = prev ? (prev.goods_received_date || new Date(prev.received_part_at || 0).toISOString().slice(0, 10)) : '';
+    const last = conv && (!prev || conv.done_date >= prevAt)
+      ? { id: null, ticket_no: conv.conv_no, faulty_part: conv.part, received_part_sn: conv.new_sn, goods_received_date: conv.done_date }
+      : prev ? { id: prev.id, ticket_no: prev.ticket_no, faulty_part: prev.faulty_part, received_part_sn: prev.received_part_sn, goods_received_date: prev.goods_received_date } : null;
+    if (!last) return null;
     const bare = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const entered = normSn(faulty_part_sn) || '';
-    return { last: { id: prev.id, ticket_no: prev.ticket_no, faulty_part: prev.faulty_part, received_part_sn: prev.received_part_sn, goods_received_date: prev.goods_received_date },
-      entered, match: entered ? bare(entered) === bare(prev.received_part_sn) : null };
+    return { last, entered, match: entered ? bare(entered) === bare(last.received_part_sn) : null };
   },
   // Faulty part serial differs from the one last received for this printer: ask why (saved on the RMA).
   applyPartSerialGate(v, partSnNote, excludeId = 0) {

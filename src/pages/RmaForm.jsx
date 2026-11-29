@@ -145,6 +145,20 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
     return () => clearTimeout(t);
   }, [f.printer_sn]);
 
+  // Printer converted after sale (Conversions module): show it and use the model it is now.
+  const convOn = (user.company.modules || []).includes('conversions');
+  const [converted, setConverted] = useState(null);
+  useEffect(() => {
+    if (!convOn || f.printer_sn.trim().length < 3) { setConverted(null); return undefined; }
+    const t = setTimeout(() => {
+      get(`/api/conversions/serial?sn=${encodeURIComponent(f.printer_sn)}`).then((r) => {
+        setConverted(r.last || null);
+        if (!editing && r.last?.model_to) setF((x) => (x.printer_model && x.printer_model !== r.last.model_from ? x : { ...x, printer_model: r.last.model_to, model_id: '' }));
+      }).catch(() => setConverted(null));
+    }, 450);
+    return () => clearTimeout(t);
+  }, [f.printer_sn]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Live duplicate check per part while typing (new RMAs only).
   const dupKey = `${f.category_id}|${f.model_id}|${parts.map((p) => `${p.key}|${p.faulty_part}|${p.faulty_part_no}|${p.faulty_part_sn}`).join('§')}`;
   useEffect(() => {
@@ -429,6 +443,7 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
           <Field label="Delivery to user date" error={errors.delivery_to_user_date}><input type="date" max={todayISO()} value={f.delivery_to_user_date} onChange={set('delivery_to_user_date')} /></Field>
         </div>
         <CoverNote cover={cover} />
+        {converted && <div className="cfgpanel ok small">Converted {converted.model_from} → <b>{converted.model_to || converted.model_from}</b> on {fmtDate(converted.done_date)} (<Link to={`/conversions/${converted.id}`}>{converted.conv_no}</Link>). Parts fitted then count as the parts in the printer now.</div>}
         {!editing && notInCarePack && f.printer_sn.trim().length >= 4 && (
           <div className="stack" style={{ marginTop: 10 }}>
             <label className="check small"><input type="checkbox" checked={!!cpAdd.on} onChange={(e) => setCpAdd({ ...cpAdd, on: e.target.checked })} />

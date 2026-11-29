@@ -15,6 +15,7 @@ const MODULE_INFO = {
   batches: ['OEM batches', 'Monthly dispatch batches with packing list'],
   import: ['Import', 'Bring in old RMAs and customers from Excel / CSV'],
   reports: ['Reports', 'Filter RMAs and export to Excel'],
+  conversions: ['Conversions', 'Printer upgrades (model, head resolution, RFID, parts) and the OEM email'],
 };
 const ALL_MODULES = Object.keys(MODULE_INFO);
 

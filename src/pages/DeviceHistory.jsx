@@ -103,6 +103,7 @@ function History({ sn, user }) {
         <div><b><CountUp n={s.open} /></b><span>Open now</span></div>
         <div style={overHeads ? { borderColor: 'var(--amber)', background: 'var(--amber-tint)' } : undefined}><b style={overHeads ? { color: 'var(--amber)' } : undefined}>{s.heads}{s.headLimit ? <small className="muted" style={{ fontSize: '0.85rem' }}> / {s.headLimit}</small> : null}</b><span>Print-head claims</span></div>
         {s.currentHead && <div><b className="mono" style={{ fontSize: '1rem', fontWeight: 550 }}>{s.currentHead.received_part_sn}</b><span>Head fitted now (from {s.currentHead.ticket_no})</span></div>}
+        {s.currentModel && <div><b style={{ fontSize: '1rem' }}>{s.currentModel}</b><span>Model now (converted)</span></div>}
         <div><b>{s.avgDays ?? '—'}</b><span>Average days to close</span></div>
         <div><b style={{ fontSize: '1rem' }}>{s.first ? fmtMs(s.first) : '—'}</b><span>First RMA</span></div>
         <div><b style={{ fontSize: '1rem' }}>{s.last ? fmtMs(s.last) : '—'}</b><span>Latest RMA</span></div>
@@ -111,6 +112,18 @@ function History({ sn, user }) {
       {s.missingReceived > 0 && <div className="warnbox noprint" style={{ marginBottom: 14 }}>{s.missingReceived} RMA{s.missingReceived === 1 ? ' is' : 's are'} back from the OEM without the received part serial.{editable ? ' Enter it in the list below.' : ''}</div>}
       {overHeads && <div className="warnbox" style={{ marginBottom: 14 }}>This device has reached the print-head limit ({s.headLimit}). A new print-head RMA will need a reason.</div>}
       {d.cover !== undefined && <div style={{ marginBottom: 14 }}><CoverNote cover={d.cover || false} /></div>}
+      {d.conversions?.length > 0 && (
+        <section className="panel" style={{ marginBottom: 14 }}>
+          <h2>Conversions / upgrades</h2>
+          {d.conversions.map((c) => (
+            <div key={c.id} className="small" style={{ marginBottom: 6 }}>
+              <Link to={`/conversions/${c.id}`} className="mono">{c.conv_no}</Link> · {fmtDate(c.done_date)} · <b>{c.model_from}{c.model_to ? ` → ${c.model_to}` : ''}</b>
+              {c.parts.map((x, i) => <span key={i}> · {x.part} {x.action.toLowerCase()}{x.old_sn ? ` ${x.old_sn}${x.old_spec ? ` (${x.old_spec})` : ''}` : ''}{x.new_sn ? ` → ${x.new_sn}${x.new_spec ? ` (${x.new_spec})` : ''}` : ''}</span>)}
+              {c.vendor_name ? <span className="muted"> · bought from {c.vendor_name}{c.purchase_invoice_no ? ` (${c.purchase_invoice_no})` : ''}</span> : null}
+            </div>
+          ))}
+        </section>
+      )}
 
       <div className="dash-cols" style={{ marginTop: 0 }}>
         <section className="panel main">

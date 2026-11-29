@@ -9,6 +9,7 @@ const KINDS = {
   models: { label: 'Models', one: 'model' },
   categories: { label: 'Device categories', one: 'device category' },
   cp_types: { label: 'Care pack types', one: 'care pack type' },
+  vendors: { label: 'Vendors', one: 'vendor' },
 };
 
 export default function Masters({ user, boot, reloadBoot }) {
@@ -29,6 +30,7 @@ export default function Masters({ user, boot, reloadBoot }) {
     models: `${r.name} · ${product(r.product_id)?.name || '—'} · ${oemName(product(r.product_id)?.oem_id)}${r.category_id ? ` · ${(m.categories || []).find((c) => c.id === r.category_id)?.name || ''}` : ''}`,
     categories: `${r.code} · ${r.has_head ? 'Has a print head (head-claim limit applies)' : 'No print head'}`,
     cp_types: `${r.duration_years} year${r.duration_years === 1 ? '' : 's'} of cover`,
+    vendors: [r.gstin, r.contact_name, r.email, r.phone].filter(Boolean).join(' · ') || 'Supplier of printers or parts',
   }[kind]);
 
   async function remove(r) {
@@ -74,7 +76,7 @@ export default function Masters({ user, boot, reloadBoot }) {
   );
 }
 
-function EditDialog({ kind, record, masters, onClose, onSaved }) {
+export function EditDialog({ kind, record, masters, onClose, onSaved }) {
   const [f, setF] = useState({ ...record });
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
@@ -90,7 +92,7 @@ function EditDialog({ kind, record, masters, onClose, onSaved }) {
     setBusy(true);
     try {
       await post(`/api/masters/${kind}`, f);
-      await onSaved();
+      await onSaved(f);
     } catch (err) {
       setErrors({ form: Object.keys(err.fields || {}).length ? null : err.message, ...(err.fields || {}) });
     } finally {
@@ -135,6 +137,13 @@ function EditDialog({ kind, record, masters, onClose, onSaved }) {
           {kind === 'categories' && <>
             {text('code', 'Code', { req: true, upper: true, hint: 'e.g. MT' })}{text('name', 'Name', { req: true, hint: 'e.g. Mobile terminal, Scanner' })}
             <label className="check wide"><input type="checkbox" checked={!!f.has_head} onChange={set('has_head')} />Has a print head (asks for printer and TPH mileage, and the print-head claim limit applies)</label>
+          </>}
+          {kind === 'vendors' && <>
+            {text('name', 'Name', { req: true, wide: true })}
+            {text('gstin', 'GSTIN', { upper: true })}
+            {text('contact_name', 'Contact name')}
+            {text('email', 'Email', { type: 'email' })}
+            {text('phone', 'Phone', { type: 'tel' })}
           </>}
           {kind === 'cp_types' && <>{text('name', 'Name', { req: true, hint: 'e.g. 3 Year' })}{text('duration_years', 'Cover (years)', { req: true, type: 'number', hint: 'Cover ends this many years after the sales invoice date' })}</>}
         </div>

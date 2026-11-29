@@ -25,6 +25,7 @@ import Billing from './pages/Billing.jsx';
 import Legal from './pages/Legal.jsx';
 import Guide from './pages/Guide.jsx';
 import BulkPhotos, { Drafts } from './pages/BulkPhotos.jsx';
+import Conversions, { ConversionDetail, ConversionForm } from './pages/Conversions.jsx';
 import { helpFor } from './help.js';
 
 export default function App() {
@@ -127,6 +128,10 @@ function Shell() {
   else if ((m = route.match(/^\/rma\/(\d+)\/edit$/)) && can.edit(user)) page = <RmaForm {...common} id={m[1]} key={`e${m[1]}`} />;
   else if ((m = route.match(/^\/rma\/(\d+)$/))) page = <RmaDetail {...common} id={m[1]} key={m[1]} />;
   else if ((route === '/batches' || route.startsWith('/batches/')) && has('batches')) page = <Batches {...common} code={route.split('/')[2]} key={route} />;
+  else if (route === '/conversions' && has('conversions')) page = <Conversions {...common} />;
+  else if (route === '/conversions/new' && has('conversions') && can.edit(user)) page = <ConversionForm {...common} key="cnew" />;
+  else if (has('conversions') && (m = route.match(/^\/conversions\/(\d+)\/edit$/)) && can.edit(user)) page = <ConversionForm {...common} id={m[1]} key={`ce${m[1]}`} />;
+  else if (has('conversions') && (m = route.match(/^\/conversions\/(\d+)$/))) page = <ConversionDetail {...common} id={m[1]} key={`cv${m[1]}`} />;
   else if (route === '/care-packs' && has('carepack')) page = <CarePacks {...common} />;
   else if (route === '/care-packs/new' && has('carepack') && can.manage(user)) page = <CarePackRegister {...common} />;
   else if (route === '/care-packs/pending' && has('carepack')) page = <CarePackPending {...common} />;
@@ -153,6 +158,7 @@ function Shell() {
     bulk && { to: '/drafts', icon: 'edit', label: 'Draft RMAs', count: draftCount },
     has('batches') && { to: '/batches', icon: 'truck', label: 'OEM batches' },
     has('carepack') && { to: '/care-packs', icon: 'shield', label: 'Care packs' },
+    has('conversions') && { to: '/conversions', icon: 'printer', label: 'Conversions' },
     { to: '/reminders', icon: 'bell', label: 'Reminders', count: reminderCount },
     { to: '/devices', icon: 'history', label: 'Device history' },
     has('reports') && { to: '/reports', icon: 'chart', label: 'Reports' },
@@ -231,6 +237,7 @@ function More({ user, boot, onLogout }) {
     bulk && ['/rma/bulk', 'camera', 'Bulk from photos', 'Upload zips of photos named with printer serials — one draft RMA each'],
     bulk && ['/drafts', 'edit', 'Draft RMAs', 'Check each draft and accept it as an RMA'],
     has('batches') && ['/batches', 'truck', 'OEM batches', 'Dispatch RMAs to the OEM together, packing list'],
+    has('conversions') && ['/conversions', 'printer', 'Conversions', 'Printer upgrades — model, head resolution, RFID — and the OEM email'],
     has('carepack') && ['/care-packs', 'shield', 'Care packs', 'Printers sold with care packs, OEM PO, OEM invoice, payment'],
     has('reports') && ['/reports', 'chart', 'Reports', 'Filter RMAs and export to Excel'],
     ['/devices', 'history', 'Device history', 'Every RMA for one printer or terminal, with Excel / print'],

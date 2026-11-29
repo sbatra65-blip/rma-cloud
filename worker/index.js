@@ -744,6 +744,46 @@ async function handle(request, env, ctx) {
     });
   }
 
+  // ---------- Printer conversions / upgrades (worker/conversions.js) ----------
+  if (path.startsWith('/api/conversions')) {
+    const q = Object.fromEntries(url.searchParams);
+    if (path === '/api/conversions' && method === 'GET') return respond(await ccall(env, user, 'convList', q));
+    if (path === '/api/conversions' && method === 'POST') return respond(await ccall(env, user, 'convSave', await body(request)));
+    if (path === '/api/conversions/serial' && method === 'GET') return respond(await ccall(env, user, 'convSerialInfo', { sn: q.sn }));
+    if (path === '/api/conversions/check' && method === 'POST') return respond(await ccall(env, user, 'convCheck', await body(request)));
+    if (path === '/api/conversions/vendors' && method === 'POST') return respond(await ccall(env, user, 'convVendorAdd', await body(request)));
+    m = path.match(/^\/api\/conversions\/(\d{1,12})$/);
+    if (m && method === 'GET') return respond(await ccall(env, user, 'convGet', { id: m[1] }));
+    if (m && method === 'POST') return respond(await ccall(env, user, 'convSave', { ...(await body(request)), id: m[1] }));
+    if (m && method === 'DELETE') return respond(await ccall(env, user, 'convDelete', { id: m[1] }));
+    m = path.match(/^\/api\/conversions\/(\d{1,12})\/ack$/);
+    if (m && method === 'POST') return respond(await ccall(env, user, 'convAck', { ...(await body(request)), id: m[1] }));
+    m = path.match(/^\/api\/conversions\/(\d{1,12})\/email$/);
+    if (m && method === 'GET') return respond(await ccall(env, user, 'convEmailDefaults', { id: m[1] }));
+    m = path.match(/^\/api\/conversions\/(\d{1,12})\/email\/(preview|send|own)$/);
+    if (m && method === 'POST') {
+      const b = await body(request, 6 * 1024 * 1024);
+      const built = await ccall(env, user, 'convEmailBuild', { id: m[1], intro: String(b.intro || '').slice(0, 4000), closing: String(b.closing || '').slice(0, 1000) });
+      if (m[2] === 'preview') return respond(built);
+      const subject = String(b.subject || '').trim().slice(0, 300);
+      if (!subject) throw new ValidationError({ subject: 'Enter a subject' });
+      const to = splitEmails(b.to || '');
+      const cc = splitEmails(b.cc || '');
+      const bad = [...to, ...cc].find((e) => !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(e));
+      if (m[2] === 'send') {
+        if (!to.length) throw new ValidationError({ to: 'Enter at least one recipient' });
+        if (bad) throw new ValidationError({ to: `Not a valid email: ${bad}` });
+        if (to.length + cc.length > 20) throw new ValidationError({ to: 'At most 20 recipients' });
+        const defs = await ccall(env, user, 'convEmailDefaults', { id: m[1] });
+        const attachments = typeof b.excelBase64 === 'string' && b.excelBase64.length > 100 ? [{ filename: `${built.conv_no}.xlsx`, content: b.excelBase64 }] : undefined;
+        const sent = await sendMail(env, { to, cc, replyTo: defs.replyTo || user.email, subject, html: built.html, text: built.text, attachments, fromName: user.companyName });
+        if (!sent.ok) return respond({ error: sent.error }, 502);
+      }
+      return respond(await ccall(env, user, 'convEmailRecord', { id: m[1], to: to.join(', '), cc: cc.join(', '), subject, how: m[2] === 'own' ? 'own' : 'app', closing: b.closing }));
+    }
+    return err(404, 'Not found');
+  }
+
   // Company logo
   if (path === '/api/company/logo' && method === 'GET') {
     const l = await ccall(env, user, 'getLogo');
@@ -812,9 +852,9 @@ async function handle(request, env, ctx) {
   if (path === '/api/import/customers' && method === 'POST') return respond(await ccall(env, user, 'importCustomers', await body(request, 4 * 1024 * 1024)));
 
   // Masters
-  m = path.match(/^\/api\/masters\/(oems|products|models|customers|cp_types|categories)$/);
+  m = path.match(/^\/api\/masters\/(oems|products|models|customers|cp_types|categories|vendors)$/);
   if (m && method === 'POST') return respond(await ccall(env, user, 'saveMaster', { kind: m[1], record: await body(request) }));
-  m = path.match(/^\/api\/masters\/(oems|products|models|customers|cp_types|categories)\/(\d{1,12})$/);
+  m = path.match(/^\/api\/masters\/(oems|products|models|customers|cp_types|categories|vendors)\/(\d{1,12})$/);
   if (m && method === 'DELETE') return respond(await ccall(env, user, 'deleteMaster', { kind: m[1], id: m[2] }));
 
   // Settings
@@ -896,12 +936,13 @@ async function handle(request, env, ctx) {
   return err(404, 'Not found');
 }
 
-const MODULE_LABEL = { carepack: 'Care packs', zoho: 'Zoho Books', batches: 'OEM batches', import: 'Import', reports: 'Reports' };
+const MODULE_LABEL = { carepack: 'Care packs', zoho: 'Zoho Books', batches: 'OEM batches', import: 'Import', reports: 'Reports', conversions: 'Conversions' };
 function moduleFor(path) {
   if (/^\/api\/(carepack\/zoho-|settings\/zoho|rma\/\d+\/challan)/.test(path)) return 'zoho';
   if (path.startsWith('/api/carepack') || path === '/api/settings/carepack') return 'carepack';
   if (path.startsWith('/api/batches')) return 'batches';
   if (path.startsWith('/api/import')) return 'import';
+  if (path.startsWith('/api/conversions')) return 'conversions';
   return null;
 }
 

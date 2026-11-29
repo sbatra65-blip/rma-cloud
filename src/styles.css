@@ -982,3 +982,14 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 .cfgvals { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px 14px; margin: 8px 0 0; }
 .cfgvals dt { color: var(--muted); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; }
 .cfgvals dd { margin: 0; font-weight: 650; }
+
+/* ---------- Conversions ---------- */
+.convpart { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 8px 12px; align-items: end; padding: 10px 12px; margin-bottom: 8px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: color-mix(in srgb, var(--mist) 40%, var(--surface)); }
+.convpart .cp-f { display: grid; gap: 3px; min-width: 0; }
+.convpart .cp-f > span { font-size: 0.72rem; font-weight: 700; color: var(--muted); }
+.convpart .cp-wide { grid-column: span 2; }
+.convpart .cp-del { grid-column: 5; grid-row: 1; }
+.convpart input, .convpart select { width: 100%; min-width: 0; }
+.convpreview { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-top: 12px; background: #fff; overflow-x: auto; }
+@media (max-width: 760px) { .convpart { grid-template-columns: 1fr 1fr auto; } .convpart .cp-wide { grid-column: 1 / 3; } .convpart .cp-del { grid-column: 3; } }

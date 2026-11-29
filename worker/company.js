@@ -6,6 +6,7 @@ import { deviceMethods, isHeadPart, migrateV3, migrateV4 } from './devices.js';
 import { migrateV5, trackMethods } from './track.js';
 import { backupMethods } from './backup.js';
 import { draftMethods } from './drafts.js';
+import { conversionMethods } from './conversions.js';
 import { DurableObject } from 'cloudflare:workers';
 import { uuid } from './crypto.js';
 import { Checker, ValidationError, today, istParts, daysBetween } from './validate.js';
@@ -435,6 +436,9 @@ export class Company extends DurableObject {
       draftCheck: 'edit', draftCreate: 'edit', draftPhotoPut: 'edit', draftPhotoGet: 'edit', draftList: 'edit', draftGet: 'edit',
       draftUpdate: 'edit', draftDelete: 'edit', draftCount: 'read', bulkPhotosSet: 'admin',
       draftConfigPhotos: 'edit', draftConfigSave: 'edit', configReadSet: 'admin',
+      // printer conversions / upgrades
+      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convVendorAdd: 'edit',
+      convEmailDefaults: 'edit', convEmailBuild: 'edit', convEmailRecord: 'edit', convAck: 'edit', convDelete: 'manage',
       // manage: Admin and Manager (masters, import)
       saveMaster: 'manage', deleteMaster: 'manage', importTickets: 'manage', importCustomers: 'manage',
       // admin only
@@ -536,6 +540,7 @@ export class Company extends DurableObject {
       models: this.all('SELECT * FROM models ORDER BY active DESC, code COLLATE NOCASE'),
       customers: this.all('SELECT * FROM customers ORDER BY active DESC, name COLLATE NOCASE'),
       cp_types: this.all('SELECT * FROM cp_types ORDER BY active DESC, duration_years, name COLLATE NOCASE'),
+      vendors: this.vendorList(),
       categories: this.all('SELECT * FROM categories ORDER BY active DESC, id'),
     };
   }
@@ -591,6 +596,8 @@ export class Company extends DurableObject {
       } else {
         this.sql.exec(`INSERT INTO customers (${cols.join(', ')}, active, created_at) VALUES (${cols.map(() => '?').join(',')}, 1, ?)`, ...cols.map((c) => v[c]), now);
       }
+    } else if (kind === 'vendors') {
+      this.saveVendor(user, r, id);
     } else if (kind === 'cp_types') {
       const v = new Checker(r).text('name', { required: true, max: 80, label: 'Name' }).number('duration_years', { required: true, min: 1, max: 10, int: true, label: 'Duration years' }).bool('active').done();
       if (this.one('SELECT id FROM cp_types WHERE name = ? AND id != ?', v.name, id || 0)) throw new ValidationError({ name: `Care pack type '${v.name}' already exists.` });
@@ -631,6 +638,7 @@ export class Company extends DurableObject {
       customers: () => this.one('SELECT COUNT(*) AS n FROM tickets WHERE customer_id = ?', id).n
         + this.one('SELECT COUNT(*) AS n FROM cp_batches WHERE customer_id = ?', id).n,
       cp_types: () => this.one('SELECT COUNT(*) AS n FROM cp_batches WHERE cp_type_id = ?', id).n,
+      vendors: () => this.vendorUses(id),
       categories: () => this.one('SELECT COUNT(*) AS n FROM tickets WHERE category_id = ?', id).n + this.one('SELECT COUNT(*) AS n FROM models WHERE category_id = ?', id).n,
     }[kind];
     if (!uses) throw httpError(400, 'Unknown list');
@@ -1497,4 +1505,4 @@ export function parseLooseDate(v) {
   return { date, ms };
 }
 
-Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods);
+Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods);
