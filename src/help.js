@@ -30,6 +30,22 @@ export const SCREEN_HELP = [
     tips: ['The search box in the left menu searches RMAs from any screen.'],
   },
   {
+    test: (r) => r === '/conversions' || /^\/conversions\//.test(r),
+    title: 'Conversions',
+    guide: 'conversions',
+    what: 'Printers changed after sale: model change (e.g. T6204e → T6304e), new head resolution (200 → 300 dpi), RFID module added or removed, parts added, removed or replaced — and the email to the OEM about it.',
+    steps: [
+      'Press "New conversion", pick the date and tick what was done.',
+      'For each printer type the serial: the original model and customer fill in from the care pack register. Choose the model it was converted to (or "Add a new model").',
+      'Choose the supplier you bought the printer from and its invoice number and date (add a new vendor with +). These are remembered for the printer.',
+      'Add the parts: "+ Head change" and "+ RFID module" fill in the usual rows; type the old and new part serials and choose where the part came from.',
+      '"Add another printer" copies the models, supplier, invoice and parts of the printer above — type only the serials.',
+      'Save. Then in "Email to the OEM" check To / CC (same as last time), subject and message, and press "Send from the app" — or "Open in my mailbox (.eml)" / "Copy email" and then "I sent it from my mailbox".',
+      'When the OEM replies, enter their reference and press "Save and close".',
+    ],
+    tips: ['Care pack and warranty are not changed. The printer\'s device history shows the conversion, and a later RMA expects the head fitted by it.', 'Warnings show if the printer was converted before, has an open RMA, or a part serial is already used on another printer.'],
+  },
+  {
     test: (r) => r === '/rma/bulk',
     title: 'Bulk RMA from photos',
     guide: 'rma-bulk',

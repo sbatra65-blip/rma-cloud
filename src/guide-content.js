@@ -190,6 +190,20 @@ export const GUIDE = [
     ],
   },
   {
+    id: 'conversions', title: '7b. Printer conversions and upgrades',
+    blocks: [
+      ['p', 'When a printer is changed after sale — converted to another model, given a higher-resolution head, fitted with an RFID module, or parts added or removed — record it under Conversions and send the details to the OEM in one go.'],
+      ['steps', [
+        'Open Conversions → New conversion. Pick the date and tick what was done (Model change, Resolution change, RFID added…).',
+        'Type each printer serial; the original model and customer come from the care pack register. Choose the new model, or add it to the Models list.',
+        'Choose the supplier you bought the printer from (Masters → Vendors, or + to add one) with the purchase invoice number and date.',
+        'Add the parts changed with their old and new serials and where each part came from. "+ Head change" and "+ RFID module" fill the usual rows.',
+        'Save. The email to the OEM is ready below: same recipients as last time, a subject like "Printer T6204e Printer Converted to T6304e and RFID_<serials>", and the table of printers and parts. Send it from the app, or open it in your own mailbox.',
+      ]],
+      ['tip', 'Care pack and warranty stay as they are. The device history of each printer shows the conversion and the parts now fitted.'],
+    ],
+  },
+  {
     id: 'rma-bulk', title: '7a. Bulk RMAs from photo zips',
     blocks: [
       ['p', 'Many printers come back at once? Put each printer\'s photos in one zip named with its serial number (for example TEBT25160110.zip) and upload them together. Each zip becomes a draft RMA.'],
