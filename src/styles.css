@@ -1006,3 +1006,10 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 .draftcard .dc-icon { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--amber-tint); color: var(--amber); }
 .draftcard .dc-text { display: grid; gap: 2px; min-width: 0; }
 @media (max-width: 560px) { .draftcard { grid-template-columns: auto minmax(0, 1fr); } .draftcard .dc-go { grid-column: 1 / -1; justify-self: start; } }
+
+/* Bulk OEM email dialog */
+.mailrows { display: grid; gap: 6px; max-height: 42vh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; }
+.mailrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+.mailrow:last-child { border-bottom: 0; }
+.mailrow .small.muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 560px) { .mailrow { grid-template-columns: minmax(0, 1fr) auto; } .mailrow .small.muted { grid-column: 1 / -1; grid-row: 2; white-space: normal; } }

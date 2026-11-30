@@ -320,6 +320,7 @@ export const conversionMethods = {
       to: last?.email_to || '', cc: last?.email_cc || '', subject, intro,
       closing: sign || `with Warm Regards\n${user.name}${company ? `\n${company}` : ''}`,
       lastTo: !!last, fileName: `${c.conv_no}.xlsx`, replyTo: this.settings().company_email || user.email || null,
+      bcc: String(this.settings().oem_rma_email_bcc || '').split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean),
     };
   },
   // The table columns follow the emails sent before; extra columns appear only when used.

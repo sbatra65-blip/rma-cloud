@@ -62,6 +62,8 @@ export const DEFAULT_SETTINGS = {
   company_city: '',
   oem_rma_email_to: 'tsc_rma@tscprinters.com',
   oem_rma_email_cc: '',
+  // Always blind-copied on every email to the OEM (RMA emails, bulk sends, conversions). Not shown to the OEM.
+  oem_rma_email_bcc: '',
   oem_rma_email_subject: '{{EXCEL_FILE_STEM}}',
   oem_rma_email_body: [
     'Dear Sir,',
@@ -498,7 +500,7 @@ export class Company extends DurableObject {
     c.email('company_email', { label: 'Company email' }).phone('company_phone', { label: 'Company phone' })
       .text('company_contact', { max: 100, label: 'Contact name' }).text('company_address', { max: 400, label: 'Address' })
       .text('company_city', { max: 100, label: 'City' })
-      .text('oem_rma_email_to', { max: 1000, label: 'OEM email To' }).text('oem_rma_email_cc', { max: 1000, label: 'OEM email Cc' })
+      .text('oem_rma_email_to', { max: 1000, label: 'OEM email To' }).text('oem_rma_email_cc', { max: 1000, label: 'OEM email Cc' }).text('oem_rma_email_bcc', { max: 1000, label: 'OEM email Bcc' })
       .text('oem_rma_email_subject', { max: 300, label: 'Subject template' }).text('oem_rma_email_body', { max: 8000, label: 'Body template' })
       .bool('reminder_emails').text('reminder_extra_to', { max: 1000, label: 'Extra reminder recipients' })
       .number('awaiting_days', { min: 1, max: 60, int: true, label: 'Days before chasing OEM' })
@@ -508,7 +510,7 @@ export class Company extends DurableObject {
     const v = c.out;
     if (!['off', 'weekly', 'daily'].includes(v.backup_email || 'weekly')) c.fail('backup_email', 'Choose off, weekly or daily');
     if (!v.backup_email) v.backup_email = 'weekly';
-    for (const k of ['oem_rma_email_to', 'oem_rma_email_cc', 'reminder_extra_to', 'backup_extra_to']) {
+    for (const k of ['oem_rma_email_to', 'oem_rma_email_cc', 'oem_rma_email_bcc', 'reminder_extra_to', 'backup_extra_to']) {
       const bad = splitEmails(v[k], true).filter((e) => !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(e));
       if (bad.length) c.fail(k, `Not a valid email: ${bad[0]}`);
     }
@@ -1147,12 +1149,12 @@ export class Company extends DurableObject {
     const subject = apply(s.oem_rma_email_subject).trim() || map.EXCEL_FILE_STEM;
     return {
       tokens: map, fileName: map.EXCEL_FILE_NAME, subject, body: apply(s.oem_rma_email_body).trim(),
-      to: splitEmails(s.oem_rma_email_to), cc: splitEmails(s.oem_rma_email_cc), replyTo: s.company_email || null,
+      to: splitEmails(s.oem_rma_email_to), cc: splitEmails(s.oem_rma_email_cc), bcc: splitEmails(s.oem_rma_email_bcc), replyTo: s.company_email || null,
       excelGenerated: !!t.excel_generated_at, sentAt: t.oem_email_sent_at, sentBy: t.oem_email_sent_by,
     };
   }
 
-  recordOemEmail(user, { id, to }) {
+  recordOemEmail(user, { id, to, bcc = [] }) {
     const t = this.ticketRow(id);
     const now = Date.now();
     const set = { oem_email_sent_at: now, oem_email_sent_by: user.name, updated_at: now, updated_by: user.name };
@@ -1160,8 +1162,8 @@ export class Company extends DurableObject {
     if (!t.excel_generated_at) set.excel_generated_at = now;
     const cols = Object.keys(set);
     this.sql.exec(`UPDATE tickets SET ${cols.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...cols.map((k) => set[k]), t.id);
-    this.event(t.id, user, 'OEM email sent', `To ${to.join(', ')}${set.status ? ' · status: Awaiting OEM RMA' : ''}`);
-    this.audit(user, 'oem_email', 'ticket', t.id, { to });
+    this.event(t.id, user, 'OEM email sent', `To ${to.join(', ')}${bcc.length ? ` · Bcc ${bcc.join(', ')}` : ''}${set.status ? ' · status: Awaiting OEM RMA' : ''}`);
+    this.audit(user, 'oem_email', 'ticket', t.id, { to, bcc });
     return { ok: true };
   }
 

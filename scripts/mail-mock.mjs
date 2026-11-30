@@ -16,7 +16,7 @@ http.createServer((req, res) => {
     if (m && mails[Number(m[1])]) { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(mails[Number(m[1])].html || ''); }
     if (u.pathname === '/__mail') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify(mails.map((x, i) => ({ i, to: x.to, subject: x.subject, attachments: (x.attachments || []).map((a) => a.filename) }))));
+      return res.end(JSON.stringify(mails.map((x, i) => ({ i, to: x.to, cc: x.cc, bcc: x.bcc, subject: x.subject, attachments: (x.attachments || []).map((a) => a.filename) }))));
     }
     res.writeHead(404); res.end();
   });

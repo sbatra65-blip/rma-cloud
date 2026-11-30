@@ -9,10 +9,39 @@ export const BULK_EXCEL_MAX = 50;
 const stamp = () => new Date().toISOString().slice(0, 10);
 const safe = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, '_').trim();
 
+// The company's OEM Excel template (or the built-in one).
+export async function loadOemTemplate() {
+  const r = await api('GET', '/api/template', undefined, { raw: true });
+  return r.arrayBuffer();
+}
+
+// One RMA's OEM Excel, exactly like "Generate OEM Excel" on the RMA: the template filled in, with the first five
+// inbound photos. Marks the RMA as Excel generated.
+export async function oemExcelFor(id, template) {
+  const [d, ctx] = await Promise.all([get(`/api/rma/${id}`), get(`/api/rma/${id}/email`)]);
+  const photos = [];
+  for (const p of d.photos.filter((x) => x.direction === 'INBOUND' && x.mime !== 'application/pdf').slice(0, 5)) {
+    const r = await api('GET', `/api/photos/${p.id}`, undefined, { raw: true });
+    photos.push(await r.blob());
+  }
+  const out = await fillOemTemplate(template.slice(0), ctx.tokens, photos);
+  await post(`/api/rma/${d.ticket.id}/excel`);
+  return { ticket: d.ticket, ctx, blob: out.blob, photos: out.embedded ?? photos.length };
+}
+
+const toB64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
+
+// Sends one RMA's OEM email (its own subject, message and Excel) to the given recipients.
+// The company's "Always Bcc" is added by the server.
+export async function sendOemEmailFor(id, template, { to, cc }) {
+  const x = await oemExcelFor(id, template);
+  const r = await post(`/api/rma/${id}/email`, { to, cc, subject: x.ctx.subject, body: x.ctx.body, excelBase64: await toB64(x.blob) });
+  return { ...r, ticket: x.ticket };
+}
+
 export async function bulkOemExcel(ids, companyName, onProgress) {
   const list = ids.slice(0, BULK_EXCEL_MAX);
-  const [{ default: JSZip }, tplRes] = await Promise.all([import('jszip'), api('GET', '/api/template', undefined, { raw: true })]);
-  const template = await tplRes.arrayBuffer();
+  const [{ default: JSZip }, template] = await Promise.all([import('jszip'), loadOemTemplate()]);
   const zip = new JSZip();
   const used = new Set();
   const done = [];
@@ -20,21 +49,13 @@ export async function bulkOemExcel(ids, companyName, onProgress) {
   for (let i = 0; i < list.length; i++) {
     onProgress?.(i + 1, list.length);
     try {
-      const [d, ctx] = await Promise.all([get(`/api/rma/${list[i]}`), get(`/api/rma/${list[i]}/email`)]);
-      const t = d.ticket;
-      const photos = [];
-      for (const p of d.photos.filter((x) => x.direction === 'INBOUND' && x.mime !== 'application/pdf').slice(0, 5)) {
-        const r = await api('GET', `/api/photos/${p.id}`, undefined, { raw: true });
-        photos.push(await r.blob());
-      }
-      const out = await fillOemTemplate(template.slice(0), ctx.tokens, photos);
-      await post(`/api/rma/${t.id}/excel`);
+      const { ticket: t, ctx, blob, photos } = await oemExcelFor(list[i], template);
       let name = safe(ctx.fileName || `${t.ticket_no}.xlsx`);
       if (!/\.xlsx$/i.test(name)) name += '.xlsx';
       if (used.has(name.toLowerCase())) name = name.replace(/\.xlsx$/i, ` (${safe(t.ticket_no)}).xlsx`);
       used.add(name.toLowerCase());
-      zip.file(name, out.blob);
-      done.push({ t, file: name, photos: out.embedded ?? photos.length });
+      zip.file(name, blob);
+      done.push({ t, file: name, photos });
     } catch (e) {
       failed.push({ id: list[i], error: e.message });
     }

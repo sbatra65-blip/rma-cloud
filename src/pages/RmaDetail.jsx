@@ -447,6 +447,7 @@ function EmailDialog({ ticket, inbound, onClose, after }) {
           {ctx.sentAt && <div className="warnbox">Already emailed {fmtMs(ctx.sentAt, true)} by {ctx.sentBy}. Sending again sends a second email.</div>}
           <Field label="To" error={errors.to}><input type="text" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></Field>
           <Field label="Cc"><input type="text" value={f.cc} onChange={(e) => setF({ ...f, cc: e.target.value })} /></Field>
+          {ctx.bcc?.length > 0 && <p className="small muted" style={{ margin: 0 }}><b>Bcc (always):</b> <span className="mono">{ctx.bcc.join(', ')}</span></p>}
           <Field label="Subject" error={errors.subject}><input type="text" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} /></Field>
           <Field label="Message" error={errors.body}><textarea rows={10} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} /></Field>
           <p className="muted small"><Icon name="file" size={14} /> Attached: <b>{ctx.fileName}</b> (made now, with {Math.min(inbound.length, 5)} photo{Math.min(inbound.length, 5) === 1 ? '' : 's'}). Replies go to {ctx.replyTo || 'the sending address'}.</p>

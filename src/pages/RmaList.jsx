@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { get, post, qs } from '../api.js';
-import { BULK_EXCEL_MAX, bulkOemExcel } from '../oemBulk.js';
+import { BULK_EXCEL_MAX, bulkOemExcel, loadOemTemplate, sendOemEmailFor } from '../oemBulk.js';
 import { Dialog, Empty, RECEIVED_STAGES, ErrorPanel, Field, Icon, Link, ShowToggle, Skeleton, Status, ageDays, can, fmtMs, navigate, query, useShow, useToast } from '../ui.jsx';
 
 // Saved views: one click for the lists people ask for most. "Active only / All" applies on top.
@@ -31,6 +31,7 @@ export default function RmaList({ user, boot }) {
   const bulk = can.edit(user);
   const canClose = can.manage(user);
   const [xl, setXl] = useState('');
+  const [mailing, setMailing] = useState(false);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -105,6 +106,8 @@ export default function RmaList({ user, boot }) {
           <button type="button" className="linkbtn" onClick={() => setSel(new Set())}>Clear</button>
           <button type="button" className="btn primary small" style={{ marginLeft: 'auto' }} disabled={!!xl} onClick={oemExcel}
             title="One ZIP: each RMA's OEM Excel form (with its photos) plus a summary list"><Icon name="download" size={16} /> {xl || `OEM Excel (${sel.size})`}</button>
+          <button type="button" className="btn primary small" disabled={!!xl} onClick={() => setMailing(true)}
+            title="Send each ticked RMA its own OEM email with its Excel, one after another"><Icon name="mail" size={16} /> Email OEM ({sel.size})</button>
           {canClose && <button type="button" className="btn ghost small" disabled={!openSel.length || !!xl} onClick={() => setClosing(true)}><Icon name="check" size={16} /> Close selected</button>}
         </div>
       )}
@@ -162,6 +165,7 @@ export default function RmaList({ user, boot }) {
           {bulk && <p className="muted small desktop-only" style={{ marginTop: 10 }}>Tip: tick RMAs and press “OEM Excel” to download all their OEM forms in one go (pick Stage “Open” for the ones still to send).{canClose ? ' To clear old finished RMAs, pick Stage “Dispatched to customer”, tick the box at the top, then Close selected.' : ''}</p>}
         </>
       )}
+      {mailing && <BulkEmail rows={(data?.rows || []).filter((t) => sel.has(t.id))} onClose={(sent) => { setMailing(false); if (sent) { setSel(new Set()); setTick((n) => n + 1); } }} />}
       {closing && <BulkClose ids={openSel} rows={data?.rows || []} onClose={() => setClosing(false)}
         onDone={(r) => { setClosing(false); setSel(new Set()); setTick((n) => n + 1); toast(`${r.closed} RMA${r.closed === 1 ? '' : 's'} closed${r.skipped.length ? `, ${r.skipped.length} already closed` : ''}`); }} />}
     </>
@@ -212,6 +216,109 @@ function BulkClose({ ids, rows, onClose, onDone }) {
           <button className="btn primary" disabled={busy}>{busy ? 'Closing…' : `Close ${ids.length}`}</button>
         </div>
       </form>
+    </Dialog>
+  );
+}
+
+// Email the OEM for several RMAs: one email per RMA (its own subject, message and OEM Excel with photos), sent one
+// after another so each is checked and recorded on its RMA. The company's "Always Bcc" is added to every email.
+const BULK_MAIL_MAX = 50;
+const GAP_MS = 1200; // pause between emails, well inside the mail service's sending rate
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function BulkEmail({ rows, onClose }) {
+  const toast = useToast();
+  const [ctx, setCtx] = useState(null);
+  const [f, setF] = useState({ to: '', cc: '' });
+  const [skipSent, setSkipSent] = useState(true);
+  const [state, setState] = useState({}); // id → { s: 'sending' | 'sent' | 'failed' | 'skipped', error }
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
+  const stop = useRef(false);
+  const list = rows.slice(0, BULK_MAIL_MAX);
+  useEffect(() => {
+    if (!list.length) return;
+    get(`/api/rma/${list[0].id}/email`).then((c) => { setCtx(c); setF({ to: c.to.join(', '), cc: c.cc.join(', ') }); }).catch((e) => setError(e.message));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const already = list.filter((t) => t.oem_email_sent_at);
+  const todo = list.filter((t) => !(skipSent && t.oem_email_sent_at) && state[t.id]?.s !== 'sent');
+  const sentN = list.filter((t) => state[t.id]?.s === 'sent').length;
+  const failedN = list.filter((t) => state[t.id]?.s === 'failed').length;
+  const doneAny = sentN + failedN > 0;
+  const emails = (v) => v.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
+
+  async function run(only) {
+    const to = emails(f.to);
+    const bad = [...to, ...emails(f.cc)].find((e) => !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(e));
+    if (!to.length) { setError('Enter at least one OEM email address in To.'); return; }
+    if (bad) { setError(`Not a valid email: ${bad}`); return; }
+    setError('');
+    setRunning(true);
+    stop.current = false;
+    let template;
+    try { template = await loadOemTemplate(); } catch (e) { setError(`Could not load the OEM Excel template: ${e.message}`); setRunning(false); return; }
+    const queue = only || todo;
+    for (let i = 0; i < queue.length; i++) {
+      if (stop.current) break;
+      const t = queue[i];
+      setState((s) => ({ ...s, [t.id]: { s: 'sending' } }));
+      try {
+        await sendOemEmailFor(t.id, template, { to: f.to, cc: f.cc });
+        setState((s) => ({ ...s, [t.id]: { s: 'sent' } }));
+      } catch (e) {
+        setState((s) => ({ ...s, [t.id]: { s: 'failed', error: e.message } }));
+      }
+      if (i < queue.length - 1 && !stop.current) await pause(GAP_MS);
+    }
+    setRunning(false);
+  }
+
+  const pill = (t) => {
+    const st = state[t.id];
+    if (st?.s === 'sending') return <span className="pill">Sending…</span>;
+    if (st?.s === 'sent') return <span className="pill ok">Sent</span>;
+    if (st?.s === 'failed') return <span className="pill bad" title={st.error}>Failed</span>;
+    if (skipSent && t.oem_email_sent_at) return <span className="pill">Already emailed — skipped</span>;
+    return <span className="pill warn">To send</span>;
+  };
+
+  return (
+    <Dialog open onClose={() => { if (!running) onClose(sentN > 0); }} title={`Email the OEM — ${list.length} RMA${list.length === 1 ? '' : 's'} selected`} wide>
+      <div className="stack">
+        {rows.length > BULK_MAIL_MAX && <div className="warnbox">Only {BULK_MAIL_MAX} RMAs at a time — the first {BULK_MAIL_MAX} ticked are included.</div>}
+        <p className="small muted" style={{ margin: 0 }}>Each RMA gets <b>its own email</b> with its subject, message and OEM Excel (with photos), sent one after another — the same email as "Email to OEM" on the RMA. Each RMA is marked as emailed and moves to "Awaiting OEM RMA".</p>
+        {error && <div className="formerror">{error}</div>}
+        {!ctx && !error ? <Skeleton rows={2} /> : (
+          <div className="fields">
+            <Field label="To" required hint="OEM addresses — separate several with commas" className="wide"><input type="text" value={f.to} disabled={running} onChange={(e) => setF({ ...f, to: e.target.value })} /></Field>
+            <Field label="Cc" className="wide"><input type="text" value={f.cc} disabled={running} onChange={(e) => setF({ ...f, cc: e.target.value })} /></Field>
+            <div className="wide small">
+              <b>Bcc (always):</b>{' '}
+              {ctx?.bcc?.length ? <span className="mono">{ctx.bcc.join(', ')}</span> : <span style={{ color: 'var(--amber)' }}>none set — an Admin can add it in Company settings → Email to the OEM → Always Bcc</span>}
+            </div>
+          </div>
+        )}
+        {already.length > 0 && <label className="check small"><input type="checkbox" checked={skipSent} disabled={running} onChange={(e) => setSkipSent(e.target.checked)} /> Skip the {already.length} RMA{already.length === 1 ? '' : 's'} already emailed to the OEM</label>}
+        <div className="mailrows">
+          {list.map((t) => (
+            <div key={t.id} className="mailrow">
+              <span className="mono"><b>{t.ticket_no}</b></span>
+              <span className="small muted">{t.customer_company} · {[t.printer_model, t.printer_sn, t.faulty_part].filter(Boolean).join(' · ')}{!t.inbound_photos ? ' · no photos' : ''}</span>
+              {pill(t)}
+              {state[t.id]?.s === 'failed' && <span className="small" style={{ gridColumn: '1 / -1', color: 'var(--rust)' }}>{state[t.id].error}</span>}
+            </div>
+          ))}
+        </div>
+        {doneAny && <p className="small" style={{ margin: 0 }}><b>{sentN}</b> sent{failedN ? <>, <b style={{ color: 'var(--rust)' }}>{failedN} failed</b></> : ''}{running ? '…' : '.'}</p>}
+        <div className="row end">
+          {running ? <button type="button" className="btn ghost" onClick={() => { stop.current = true; toast('Stopping after the email being sent now'); }}>Stop</button>
+            : <button type="button" className="btn ghost" onClick={() => onClose(sentN > 0)}>{doneAny ? 'Close' : 'Cancel'}</button>}
+          {!running && failedN > 0 && <button type="button" className="btn" onClick={() => run(list.filter((t) => state[t.id]?.s === 'failed'))}>Retry {failedN} failed</button>}
+          {!running && todo.length > 0 && <button type="button" className="btn primary" disabled={!ctx} onClick={() => run()}><Icon name="mail" size={18} /> Send {todo.length} email{todo.length === 1 ? '' : 's'}</button>}
+          {running && <span className="small muted">Sending {sentN + failedN + 1} of {sentN + failedN + list.filter((t) => state[t.id]?.s === 'sending').length + todo.filter((t) => !state[t.id]).length}…</span>}
+        </div>
+      </div>
     </Dialog>
   );
 }

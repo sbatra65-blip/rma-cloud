@@ -23,6 +23,7 @@ export const SCREEN_HELP = [
     steps: [
       'Search by RMA number, printer or part serial, customer or OEM RMA number.',
       'Filter by status with the buttons at the top; the counts update as you search.',
+      'Tick RMAs and press "Email OEM" to send each one its own OEM email with its Excel, one after another. Check To / Cc, then press Send. RMAs already emailed are skipped unless you untick that box; failed ones can be retried.',
       'Tick RMAs and press "OEM Excel" to download one ZIP with each RMA\'s OEM Excel form (with its photos) and a summary list — ready to email to the OEM. Up to 50 at a time.',
       'Managers and Admins can also tick RMAs to close several at once (for example after a monthly review).',
       'Click a row to open the RMA.',

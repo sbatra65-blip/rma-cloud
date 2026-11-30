@@ -384,7 +384,7 @@ function EmailPanel({ conv, onChanged }) {
   const [errors, setErrors] = useState({});
   const timer = useRef(null);
   useEffect(() => {
-    get(`/api/conversions/${conv.id}/email`).then((d) => setF({ to: d.to, cc: d.cc, subject: d.subject, intro: d.intro, closing: d.closing, lastTo: d.lastTo })).catch((e) => toast(e.message, true));
+    get(`/api/conversions/${conv.id}/email`).then((d) => setF({ to: d.to, cc: d.cc, subject: d.subject, intro: d.intro, closing: d.closing, lastTo: d.lastTo, bcc: d.bcc || [] })).catch((e) => toast(e.message, true));
   }, [conv.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!f) return undefined;
@@ -413,7 +413,7 @@ function EmailPanel({ conv, onChanged }) {
   async function eml() {
     const b64 = (s) => btoa(unescape(encodeURIComponent(s)));
     const wrap = (s) => s.replace(/.{1,76}/g, '$&\r\n');
-    const head = [`To: ${f.to}`, f.cc ? `Cc: ${f.cc}` : null, `Subject: =?UTF-8?B?${b64(f.subject)}?=`, 'X-Unsent: 1', 'MIME-Version: 1.0'].filter(Boolean);
+    const head = [`To: ${f.to}`, f.cc ? `Cc: ${f.cc}` : null, f.bcc?.length ? `Bcc: ${f.bcc.join(', ')}` : null, `Subject: =?UTF-8?B?${b64(f.subject)}?=`, 'X-Unsent: 1', 'MIME-Version: 1.0'].filter(Boolean);
     const htmlPart = ['Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap(b64(`<html><body>${html}</body></html>`))].join('\r\n');
     let body;
     if (excel && built) {
@@ -446,6 +446,7 @@ function EmailPanel({ conv, onChanged }) {
       <div className="fields">
         <Field label="To" error={errors.to} hint={f.lastTo ? 'Same as the last conversion email — add more with a comma' : 'Separate addresses with commas'} className="wide"><input type="text" value={f.to} onChange={set('to')} /></Field>
         <Field label="CC" className="wide"><input type="text" value={f.cc} onChange={set('cc')} /></Field>
+        {f.bcc?.length > 0 && <p className="small muted wide" style={{ margin: 0 }}><b>Bcc (always, when sent from the app):</b> <span className="mono">{f.bcc.join(', ')}</span></p>}
         <Field label="Subject" error={errors.subject} className="wide"><input type="text" value={f.subject} onChange={set('subject')} /></Field>
         <Field label="Message above the table" className="wide"><textarea rows={4} value={f.intro} onChange={set('intro')} /></Field>
         <Field label="Signature" hint="Remembered for your next conversion email" className="wide"><textarea rows={3} value={f.closing} onChange={set('closing')} /></Field>

@@ -540,13 +540,15 @@ async function handle(request, env, ctx) {
     if (bad) throw new ValidationError({ to: `Not a valid email: ${bad}` });
     if (to.length + cc.length > 10) throw new ValidationError({ to: 'At most 10 recipients' });
     if (typeof b.excelBase64 !== 'string' || b.excelBase64.length < 100) throw new ValidationError({ _: 'The OEM Excel file is missing. Generate it first.' });
+    // The company's "always Bcc" addresses (Company settings) are added here, so every OEM email carries them.
+    const bcc = ctxData.bcc.filter((e) => ![...to, ...cc].some((x) => x.toLowerCase() === e.toLowerCase()));
     const sent = await sendMail(env, {
-      to, cc, replyTo: ctxData.replyTo, subject: v.subject, text: v.body, html: oemEmailHtml(v.body),
+      to, cc, bcc, replyTo: ctxData.replyTo, subject: v.subject, text: v.body, html: oemEmailHtml(v.body),
       attachments: [{ filename: ctxData.fileName, content: b.excelBase64 }],
     });
     if (!sent.ok) return respond({ error: sent.error }, 502);
-    await ccall(env, user, 'recordOemEmail', { id: m[1], to: [...to, ...cc] });
-    return respond({ ok: true, to, cc });
+    await ccall(env, user, 'recordOemEmail', { id: m[1], to: [...to, ...cc], bcc });
+    return respond({ ok: true, to, cc, bcc });
   }
 
   m = path.match(/^\/api\/rma\/(\d{1,12})\/challan$/);
@@ -776,7 +778,8 @@ async function handle(request, env, ctx) {
         if (to.length + cc.length > 20) throw new ValidationError({ to: 'At most 20 recipients' });
         const defs = await ccall(env, user, 'convEmailDefaults', { id: m[1] });
         const attachments = typeof b.excelBase64 === 'string' && b.excelBase64.length > 100 ? [{ filename: `${built.conv_no}.xlsx`, content: b.excelBase64 }] : undefined;
-        const sent = await sendMail(env, { to, cc, replyTo: defs.replyTo || user.email, subject, html: built.html, text: built.text, attachments, fromName: user.companyName });
+        const bcc = (defs.bcc || []).filter((e) => ![...to, ...cc].some((x) => x.toLowerCase() === e.toLowerCase()));
+        const sent = await sendMail(env, { to, cc, bcc, replyTo: defs.replyTo || user.email, subject, html: built.html, text: built.text, attachments, fromName: user.companyName });
         if (!sent.ok) return respond({ error: sent.error }, 502);
       }
       return respond(await ccall(env, user, 'convEmailRecord', { id: m[1], to: to.join(', '), cc: cc.join(', '), subject, how: m[2] === 'own' ? 'own' : 'app', closing: b.closing }));

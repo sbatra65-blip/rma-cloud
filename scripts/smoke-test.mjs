@@ -333,6 +333,14 @@ ok(r.data.on === true, 'switched back on for that login');
 r = await owner('DELETE', `/api/rma/${fromDraft}`);
 ok(r.status === 200, 'RMA from draft deleted (test clean-up)');
 
+console.log('Always-Bcc on OEM emails');
+{ const sg = (await owner('GET', '/api/settings')).data; r = await owner('POST', '/api/settings', { ...(sg.settings || sg), oem_rma_email_bcc: 'not-an-email' }); }
+ok(r.status === 422 && r.data.fields?.oem_rma_email_bcc, 'Always Bcc must be valid emails');
+{ const sg = (await owner('GET', '/api/settings')).data; r = await owner('POST', '/api/settings', { ...(sg.settings || sg), oem_rma_email_bcc: 'boss@demo.example' }); }
+ok(r.status === 200, 'Always Bcc saved');
+r = await owner('GET', `/api/rma/${t2.id}/email`);
+ok(r.data.bcc?.[0] === 'boss@demo.example', 'OEM email context carries the Bcc');
+
 console.log('Printer conversions');
 r = await owner('GET', '/api/conversions');
 ok(r.status === 200 && Array.isArray(r.data.rows), 'conversions module on by default');

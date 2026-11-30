@@ -1,7 +1,7 @@
 // Email through Resend (https://resend.com). Needs the RESEND_API_KEY secret.
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-export async function sendMail(env, { to, cc, replyTo, subject, html, text, attachments, fromName }) {
+export async function sendMail(env, { to, cc, bcc, replyTo, subject, html, text, attachments, fromName }) {
   if (!env.RESEND_API_KEY) return { ok: false, error: 'Email is not set up yet: the RESEND_API_KEY secret is missing.' };
   const toList = Array.isArray(to) ? to : [to];
   // Every email carries a plain-text part too: HTML-only mail scores worse with spam filters.
@@ -13,6 +13,7 @@ export async function sendMail(env, { to, cc, replyTo, subject, html, text, atta
   }
   const payload = { from, to: toList, subject, html, text: text || htmlToText(html) };
   if (cc && cc.length) payload.cc = cc;
+  if (bcc && bcc.length) payload.bcc = bcc;
   // Replies go to a real mailbox (MAIL_REPLY_TO) unless the email sets its own, e.g. OEM emails reply to the company.
   const reply = replyTo || env.MAIL_REPLY_TO;
   if (reply) payload.reply_to = reply;
