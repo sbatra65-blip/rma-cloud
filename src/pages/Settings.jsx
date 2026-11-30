@@ -109,7 +109,7 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
           <Field label="Photo size in the OEM Excel" error={errors.oem_photo_size} hint="Photos keep full quality; this is how big they show on the form">
             <select value={f.oem_photo_size} onChange={set('oem_photo_size')}>
               <option value="normal">Normal — 3 per row</option>
-              <option value="large">Large — 2 per row</option>
+              <option value="large">Large — 2 rows across the form</option>
               <option value="xlarge">Extra large — 1 per row</option>
             </select>
           </Field>

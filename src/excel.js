@@ -18,7 +18,7 @@ const EMU = 9525; // per pixel
 // this is only how big it shows in the sheet.
 export const PHOTO_SIZES = {
   normal: { w: 300, h: 225, per: 3 }, // 3 per row
-  large: { w: 460, h: 345, per: 2 }, // 2 per row (default)
+  large: { rows: 2 }, // spread across the full width of the form in 2 rows (default)
   xlarge: { w: 720, h: 540, per: 1 }, // 1 per row, full width
 };
 const GAP = 12;
@@ -173,7 +173,7 @@ export async function fillOemTemplate(templateBytes, tokens, photos = [], { phot
 }
 
 async function placePhotos(zip, sheetPath, sheetDoc, anchorRef, photos, box) {
-  const { w: PHOTO_W, h: PHOTO_H, per: PER_ROW } = box;
+  let { w: PHOTO_W, h: PHOTO_H, per: PER_ROW } = box;
   // Column widths / row heights in pixels, to turn "N pixels right of the anchor" into cell positions.
   const fmt = byLocal(sheetDoc, 'sheetFormatPr')[0];
   const defW = Number(fmt?.getAttribute('defaultColWidth') || 8.43);
@@ -220,6 +220,15 @@ async function placePhotos(zip, sheetPath, sheetDoc, anchorRef, photos, box) {
   let nextId = Math.max(0, ...byLocal(root, 'cNvPr').map((e) => Number(e.getAttribute('id')) || 0)) + 1;
   const ac = colIndex(anchorRef);
   const ar = rowIndex(anchorRef);
+  if (box.rows) {
+    // Fit the photos across the form: from the photo cell to the right-most column the form uses, in box.rows rows.
+    const lastCol = Math.max(ac, ...byLocal(sheetDoc, 'c').filter((c) => byLocal(c, 'v').length || byLocal(c, 'is').length).map((c) => colIndex(c.getAttribute('r'))));
+    let width = 0;
+    for (let i = ac; i <= lastCol; i++) width += cpx(i);
+    PER_ROW = Math.max(1, Math.ceil(photos.length / box.rows));
+    PHOTO_W = Math.max(200, Math.floor((width - (PER_ROW - 1) * GAP) / PER_ROW));
+    PHOTO_H = Math.round(PHOTO_W * 0.75);
+  }
   makeRoom(sheetDoc, ar, 28 + Math.ceil(photos.length / PER_ROW) * (PHOTO_H + GAP), rpx, rowH);
   const el = (ns, name, attrs = {}, kids = []) => {
     const pfx = ns === NS.xdr ? 'xdr' : ns === NS.a ? 'a' : '';
