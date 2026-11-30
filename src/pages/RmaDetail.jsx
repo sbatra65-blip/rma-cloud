@@ -109,7 +109,7 @@ export async function buildOemExcel(ticketId, inboundPhotos) {
     const r = await api('GET', `/api/photos/${p.id}`, undefined, { raw: true });
     photos.push(await r.blob());
   }
-  const out = await fillOemTemplate(await tplRes.arrayBuffer(), ctx.tokens, photos);
+  const out = await fillOemTemplate(await tplRes.arrayBuffer(), ctx.tokens, photos, { photoSize: ctx.photoSize });
   await post(`/api/rma/${ticketId}/excel`);
   return { ...out, fileName: ctx.fileName, ctx };
 }

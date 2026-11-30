@@ -24,7 +24,7 @@ export async function oemExcelFor(id, template) {
     const r = await api('GET', `/api/photos/${p.id}`, undefined, { raw: true });
     photos.push(await r.blob());
   }
-  const out = await fillOemTemplate(template.slice(0), ctx.tokens, photos);
+  const out = await fillOemTemplate(template.slice(0), ctx.tokens, photos, { photoSize: ctx.photoSize });
   await post(`/api/rma/${d.ticket.id}/excel`);
   return { ticket: d.ticket, ctx, blob: out.blob, photos: out.embedded ?? photos.length };
 }

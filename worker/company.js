@@ -64,6 +64,8 @@ export const DEFAULT_SETTINGS = {
   oem_rma_email_cc: '',
   // Always blind-copied on every email to the OEM (RMA emails, bulk sends, conversions). Not shown to the OEM.
   oem_rma_email_bcc: '',
+  // How big RMA photos show in the OEM Excel: normal (3 per row), large (2 per row), xlarge (1 per row).
+  oem_photo_size: 'large',
   oem_rma_email_subject: '{{EXCEL_FILE_STEM}}',
   oem_rma_email_body: [
     'Dear Sir,',
@@ -73,6 +75,8 @@ export const DEFAULT_SETTINGS = {
     '* {{FAULTY_PART}} Serial Number: {{FAULTY_PART_SERIAL}}',
     '* Printer Serial Number : {{PRINTER_SERIAL}}',
     '* Fault: {{FAULT_DESCRIPTION}}',
+    '* Invoice Number: {{INVOICE_NUMBER}} dated {{INVOICE_DATE}}',
+    '* OEM Invoice Number: {{OEM_INVOICE_NUMBER}} dated {{OEM_INVOICE_DATE}}',
     '',
     'Kind regards,',
     '{{COMPANY_NAME}}',
@@ -125,6 +129,26 @@ function addDaysIso(iso, n) {
 
 function httpError(status, message, extra = {}) {
   return Object.assign(new Error(message), { status, extra });
+}
+
+// The OEM email always shows the invoice numbers from the care pack register (Sanjay, 30 Nov 2026).
+// A company template that already places {{INVOICE_NUMBER}} / {{OEM_INVOICE_NUMBER}} decides where they go;
+// otherwise the lines are added after the last "* …" line of the message (or before the sign-off).
+export function withInvoiceLines(body, template, map) {
+  const has = (k) => new RegExp(`\\{\\{${k}\\}\\}|@@${k}@@`, 'i').test(String(template || ''));
+  const lines = [];
+  if (!has('INVOICE_NUMBER') && map.INVOICE_NUMBER) lines.push(`* Invoice Number: ${map.INVOICE_NUMBER}${map.INVOICE_DATE ? ` dated ${map.INVOICE_DATE}` : ''}`);
+  if (!has('OEM_INVOICE_NUMBER') && map.OEM_INVOICE_NUMBER) lines.push(`* OEM Invoice Number: ${map.OEM_INVOICE_NUMBER}${map.OEM_INVOICE_DATE ? ` dated ${map.OEM_INVOICE_DATE}` : ''}`);
+  // Tidy up: no empty "Invoice Number:" lines or dangling "dated" when the register has no value.
+  body = body.split('\n').map((r) => r.replace(/\s+dated\s*$/i, '')).filter((r) => !/^\s*[*•-]?\s*(OEM\s+)?Invoice (Number|No\.?)\s*:\s*$/i.test(r)).join('\n');
+  if (!lines.length) return body;
+  const rows = body.split('\n');
+  let at = -1;
+  rows.forEach((r, i) => { if (/^\s*[*•-]\s/.test(r)) at = i; });
+  if (at < 0) at = rows.findIndex((r) => /^\s*(kind |best |warm )?regards|^\s*thanks|^\s*thank you/i.test(r)) - 1;
+  if (at < 0) return `${body}\n\n${lines.join('\n')}`;
+  rows.splice(at + 1, 0, ...lines);
+  return rows.join('\n');
 }
 
 export class Company extends DurableObject {
@@ -500,7 +524,7 @@ export class Company extends DurableObject {
     c.email('company_email', { label: 'Company email' }).phone('company_phone', { label: 'Company phone' })
       .text('company_contact', { max: 100, label: 'Contact name' }).text('company_address', { max: 400, label: 'Address' })
       .text('company_city', { max: 100, label: 'City' })
-      .text('oem_rma_email_to', { max: 1000, label: 'OEM email To' }).text('oem_rma_email_cc', { max: 1000, label: 'OEM email Cc' }).text('oem_rma_email_bcc', { max: 1000, label: 'OEM email Bcc' })
+      .text('oem_rma_email_to', { max: 1000, label: 'OEM email To' }).text('oem_rma_email_cc', { max: 1000, label: 'OEM email Cc' }).text('oem_rma_email_bcc', { max: 1000, label: 'OEM email Bcc' }).text('oem_photo_size', { max: 10, label: 'Photo size' })
       .text('oem_rma_email_subject', { max: 300, label: 'Subject template' }).text('oem_rma_email_body', { max: 8000, label: 'Body template' })
       .bool('reminder_emails').text('reminder_extra_to', { max: 1000, label: 'Extra reminder recipients' })
       .number('awaiting_days', { min: 1, max: 60, int: true, label: 'Days before chasing OEM' })
@@ -509,6 +533,8 @@ export class Company extends DurableObject {
       .text('backup_email', { max: 10, label: 'Backup email' }).text('backup_extra_to', { max: 1000, label: 'Also send backups to' });
     const v = c.out;
     if (!['off', 'weekly', 'daily'].includes(v.backup_email || 'weekly')) c.fail('backup_email', 'Choose off, weekly or daily');
+    if (!['normal', 'large', 'xlarge'].includes(v.oem_photo_size || 'large')) c.fail('oem_photo_size', 'Choose normal, large or extra large');
+    if (!v.oem_photo_size) v.oem_photo_size = 'large';
     if (!v.backup_email) v.backup_email = 'weekly';
     for (const k of ['oem_rma_email_to', 'oem_rma_email_cc', 'oem_rma_email_bcc', 'reminder_extra_to', 'backup_extra_to']) {
       const bad = splitEmails(v[k], true).filter((e) => !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(e));
@@ -1134,7 +1160,19 @@ export class Company extends DurableObject {
       PRINTER_MILAGE: t.printer_mileage === null ? '' : String(+Number(t.printer_mileage).toFixed(2)),
       FW_VERSION: t.fw_version || '', FLASH_INITIALIZED: t.flash_initialized || '', OEM_RMA: t.oem_rma_number || '',
       PO_NUMBER: t.po_number || '', EXCEL_FILE_NAME: `${stem}.xlsx`, EXCEL_FILE_STEM: stem,
+      // From the care pack register (by printer serial): our invoice to the customer and the OEM's care pack invoice.
+      ...this.invoiceTokens(t.printer_sn),
       COMPANY_NAME: companyName || '', COMPANY_EMAIL: s.company_email || '', COMPANY_PHONE: s.company_phone || '',
+    };
+  }
+
+  invoiceTokens(sn) {
+    let d = null;
+    try { d = sn ? this.cpFindSerial(null, { sn, loose: false }).device : null; } catch { /* care packs off */ }
+    const dmy = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}` : iso || '');
+    return {
+      INVOICE_NUMBER: d?.invoice_number || '', INVOICE_DATE: dmy(d?.invoice_date),
+      OEM_INVOICE_NUMBER: d?.oem_invoice_number || '', OEM_INVOICE_DATE: dmy(d?.oem_invoice_date),
     };
   }
 
@@ -1148,7 +1186,8 @@ export class Company extends DurableObject {
     });
     const subject = apply(s.oem_rma_email_subject).trim() || map.EXCEL_FILE_STEM;
     return {
-      tokens: map, fileName: map.EXCEL_FILE_NAME, subject, body: apply(s.oem_rma_email_body).trim(),
+      tokens: map, fileName: map.EXCEL_FILE_NAME, subject, body: withInvoiceLines(apply(s.oem_rma_email_body).trim(), s.oem_rma_email_body, map),
+      photoSize: s.oem_photo_size || 'large',
       to: splitEmails(s.oem_rma_email_to), cc: splitEmails(s.oem_rma_email_cc), bcc: splitEmails(s.oem_rma_email_bcc), replyTo: s.company_email || null,
       excelGenerated: !!t.excel_generated_at, sentAt: t.oem_email_sent_at, sentBy: t.oem_email_sent_by,
     };

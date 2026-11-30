@@ -538,6 +538,7 @@ ok(r.data.canDelete && r.data.canEditDevices, 'fresh batch editable and deletabl
 
 r = await owner('POST', '/api/rma', { ticket: { ...base, printer_sn: 'CPX0001', faulty_part: 'Head', faulty_part_sn: 'ZZ1' } });
 ok(r.status === 200 && r.data.cover?.serial_number === 'CPX0001', 'RMA shows care pack cover');
+const cpRma = r.data.ticket;
 r = await owner('GET', `/api/carepack/${cpId}`);
 ok(!r.data.canDelete && /linked to RMA/.test(r.data.deleteHint), 'batch delete blocked once an RMA uses its serial');
 r = await owner('POST', '/api/rma', { ticket: { ...base, printer_sn: 'NOTINCP9', faulty_part: 'Head', faulty_part_sn: 'ZZ2' }, addToCarePack: { reason: 'SN missing from import' } });
@@ -554,6 +555,11 @@ ok(r.status === 200 && r.data.linked === 1, 'perfect (clubbed) PO linked');
 r = await owner('GET', `/api/carepack/${cpId}`);
 ok(r.data.batch.status === 'PO_VALIDATED' && !r.data.canEditDevices && r.data.batch.po_matched, 'serials locked after PO');
 r = await owner('POST', `/api/carepack/${cpId}/oem`, { oem_invoice_number: 'TSC-INV-55', oem_invoice_date: '2026-10-20', oem_amount: 1200, oem_currency: 'USD' });
+r = await owner('GET', `/api/rma/${cpRma.id}/email`);
+ok(/Invoice Number: IS-GST-2627-0300 dated 01-10-2026/.test(r.data.body) && /OEM Invoice Number: TSC-INV-55 dated 20-10-2026/.test(r.data.body)
+  && r.data.tokens.OEM_INVOICE_NUMBER === 'TSC-INV-55' && r.data.photoSize === 'large', 'OEM email shows our and the OEM invoice numbers', r.data.body);
+r = await owner('GET', `/api/rma/${t2.id}/email`);
+ok(!/Invoice Number/.test(r.data.body), 'no invoice lines for a printer not in the register');
 r = await owner('POST', `/api/carepack/${cpId}/pdf`, new TextEncoder().encode('%PDF-1.4 fake'), { headers: { 'X-File-Name': 'oem.pdf' } });
 ok(r.status === 200 && r.data.batch.status === 'COMPLETE' && r.data.batch.verified, '100% verified after PO + OEM invoice + PDF');
 r = await owner('GET', '/api/carepack?status=COMPLETE');

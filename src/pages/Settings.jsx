@@ -4,7 +4,7 @@ import { CompanyLogo, Field, Icon, copyText, fmtMs, shrinkImage, todayISO, useTo
 import { buildBackupZip } from '../backupZip.js';
 
 const TOKENS = ['INTERNAL_TICKET', 'CUSTOMER', 'PRINTER_MODEL', 'PRINTER_SERIAL', 'FAULTY_PART', 'FAULTY_PART_SERIAL', 'PART_CODE', 'FAULT_DESCRIPTION',
-  'TPH_MILAGE', 'PRINTER_MILAGE', 'FW_VERSION', 'OEM_RMA', 'PO_NUMBER', 'EXCEL_FILE_STEM', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'];
+  'TPH_MILAGE', 'PRINTER_MILAGE', 'FW_VERSION', 'OEM_RMA', 'PO_NUMBER', 'INVOICE_NUMBER', 'INVOICE_DATE', 'OEM_INVOICE_NUMBER', 'OEM_INVOICE_DATE', 'EXCEL_FILE_STEM', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'];
 
 export default function Settings({ user, boot, reloadBoot, onUserChange }) {
   const toast = useToast();
@@ -13,7 +13,7 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
     companyName: user.company.name, ticketPrefix: user.company.ticketPrefix,
     company_email: s0.company_email, company_phone: s0.company_phone, company_contact: s0.company_contact,
     company_address: s0.company_address, company_city: s0.company_city,
-    oem_rma_email_to: s0.oem_rma_email_to, oem_rma_email_cc: s0.oem_rma_email_cc, oem_rma_email_bcc: s0.oem_rma_email_bcc || '',
+    oem_rma_email_to: s0.oem_rma_email_to, oem_rma_email_cc: s0.oem_rma_email_cc, oem_rma_email_bcc: s0.oem_rma_email_bcc || '', oem_photo_size: s0.oem_photo_size || 'large',
     oem_rma_email_subject: s0.oem_rma_email_subject, oem_rma_email_body: s0.oem_rma_email_body,
     reminder_emails: s0.reminder_emails !== '0', reminder_extra_to: s0.reminder_extra_to, awaiting_days: s0.awaiting_days,
     head_claim_limit: s0.head_claim_limit ?? '2', customer_updates: s0.customer_updates !== '0',
@@ -106,9 +106,17 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
           <Field label="To" required error={errors.oem_rma_email_to} hint="Separate several with commas"><input type="text" value={f.oem_rma_email_to} onChange={set('oem_rma_email_to')} /></Field>
           <Field label="Cc" error={errors.oem_rma_email_cc}><input type="text" value={f.oem_rma_email_cc} onChange={set('oem_rma_email_cc')} /></Field>
           <Field label="Always Bcc" error={errors.oem_rma_email_bcc} hint="Gets a hidden copy of every OEM email — single RMA, bulk send and conversions. The OEM does not see it." className="wide"><input type="text" value={f.oem_rma_email_bcc} onChange={set('oem_rma_email_bcc')} placeholder="e.g. jagdish@infinitesolutions.co.in" /></Field>
+          <Field label="Photo size in the OEM Excel" error={errors.oem_photo_size} hint="Photos keep full quality; this is how big they show on the form">
+            <select value={f.oem_photo_size} onChange={set('oem_photo_size')}>
+              <option value="normal">Normal — 3 per row</option>
+              <option value="large">Large — 2 per row</option>
+              <option value="xlarge">Extra large — 1 per row</option>
+            </select>
+          </Field>
           <Field label="Subject" error={errors.oem_rma_email_subject} className="wide"><input type="text" value={f.oem_rma_email_subject} onChange={set('oem_rma_email_subject')} /></Field>
           <Field label="Message" error={errors.oem_rma_email_body} className="wide"><textarea rows={12} value={f.oem_rma_email_body} onChange={set('oem_rma_email_body')} /></Field>
         </div>
+        <p className="muted small" style={{ marginTop: 8 }}>The invoice numbers from the care pack register (ours and the OEM's) are always added to the message — put <code className="mono">{'{{INVOICE_NUMBER}}'}</code> / <code className="mono">{'{{OEM_INVOICE_NUMBER}}'}</code> in it to choose where they go.</p>
         <p className="muted small" style={{ marginTop: 8 }}>Fill-ins: {TOKENS.map((t) => <code key={t} className="mono" style={{ marginRight: 6, whiteSpace: 'nowrap' }}>{`{{${t}}}`}</code>)}</p>
       </section>
 

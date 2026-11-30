@@ -14,10 +14,13 @@ const NS = {
 const T_DRAWING = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing';
 const T_IMAGE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image';
 const EMU = 9525; // per pixel
-// Photo boxes on the OEM form: 3 per row, 2 rows (fills the form's photo area).
-const PHOTO_W = 300;
-const PHOTO_H = 225;
-const PER_ROW = 3;
+// Photo boxes on the OEM form (Company settings → photo size). Each photo keeps its full resolution;
+// this is only how big it shows in the sheet.
+export const PHOTO_SIZES = {
+  normal: { w: 300, h: 225, per: 3 }, // 3 per row
+  large: { w: 460, h: 345, per: 2 }, // 2 per row (default)
+  xlarge: { w: 720, h: 540, per: 1 }, // 1 per row, full width
+};
 const GAP = 12;
 
 const parse = (xml) => new DOMParser().parseFromString(xml.replace(/^﻿/, ''), 'application/xml');
@@ -108,7 +111,7 @@ async function imageInfo(blob) {
  * @param {Blob[]} photos up to 5 inbound photos, oldest first
  * @returns {Promise<{ blob: Blob, embedded: number, missingTokens: string[] }>}
  */
-export async function fillOemTemplate(templateBytes, tokens, photos = []) {
+export async function fillOemTemplate(templateBytes, tokens, photos = [], { photoSize = 'large' } = {}) {
   const { default: JSZip } = await import('jszip');
   const zip = await JSZip.loadAsync(templateBytes);
   const wbPath = 'xl/workbook.xml';
@@ -153,7 +156,7 @@ export async function fillOemTemplate(templateBytes, tokens, photos = []) {
   let embedded = 0;
   if (anchor && list.length) {
     const doc = sheetDocs.get(anchor.sheet.path);
-    embedded = await placePhotos(zip, anchor.sheet.path, doc, anchor.ref, list);
+    embedded = await placePhotos(zip, anchor.sheet.path, doc, anchor.ref, list, PHOTO_SIZES[photoSize] || PHOTO_SIZES.large);
   }
   for (const [p, doc] of sheetDocs) zip.file(p, serialize(doc));
 
@@ -169,7 +172,8 @@ export async function fillOemTemplate(templateBytes, tokens, photos = []) {
   return { blob, embedded, missingTokens: [...left] };
 }
 
-async function placePhotos(zip, sheetPath, sheetDoc, anchorRef, photos) {
+async function placePhotos(zip, sheetPath, sheetDoc, anchorRef, photos, box) {
+  const { w: PHOTO_W, h: PHOTO_H, per: PER_ROW } = box;
   // Column widths / row heights in pixels, to turn "N pixels right of the anchor" into cell positions.
   const fmt = byLocal(sheetDoc, 'sheetFormatPr')[0];
   const defW = Number(fmt?.getAttribute('defaultColWidth') || 8.43);
@@ -216,6 +220,7 @@ async function placePhotos(zip, sheetPath, sheetDoc, anchorRef, photos) {
   let nextId = Math.max(0, ...byLocal(root, 'cNvPr').map((e) => Number(e.getAttribute('id')) || 0)) + 1;
   const ac = colIndex(anchorRef);
   const ar = rowIndex(anchorRef);
+  makeRoom(sheetDoc, ar, 28 + Math.ceil(photos.length / PER_ROW) * (PHOTO_H + GAP), rpx, rowH);
   const el = (ns, name, attrs = {}, kids = []) => {
     const pfx = ns === NS.xdr ? 'xdr' : ns === NS.a ? 'a' : '';
     const e = drawing.createElementNS(ns, pfx ? `${pfx}:${name}` : name);
@@ -263,6 +268,50 @@ async function placePhotos(zip, sheetPath, sheetDoc, anchorRef, photos) {
   zip.file(drawingPath, serialize(drawing));
   zip.file(drawRels.path, serialize(drawRels.doc));
   return placed;
+}
+
+// Larger photos need more height than the form's photo area may have. If the photos would run into the next
+// filled row (e.g. a warranty note below the photos), the last empty row before it is made taller, so that content
+// moves down instead of being covered.
+function makeRoom(sheetDoc, ar, needPx, rpx, rowH) {
+  const sheetData = byLocal(sheetDoc, 'sheetData')[0];
+  if (!sheetData) return;
+  const rows = byLocal(sheetData, 'row');
+  const filled = (r) => byLocal(r, 'c').some((c) => byLocal(c, 'v').length || byLocal(c, 'is').length || byLocal(c, 'f').length);
+  const next = rows.map((r) => ({ r, n: Number(r.getAttribute('r')) - 1 })).filter((x) => x.n > ar && filled(x.r)).sort((a, b) => a.n - b.n)[0];
+  if (!next || next.n - 1 <= ar) return;
+  let avail = 0;
+  for (let i = ar; i < next.n; i++) avail += rpx(i);
+  if (needPx <= avail) return;
+  const target = next.n - 1; // last row before the next filled row
+  let row = rows.find((r) => Number(r.getAttribute('r')) - 1 === target);
+  if (!row) {
+    row = sheetDoc.createElementNS(sheetData.namespaceURI, sheetData.prefix ? `${sheetData.prefix}:row` : 'row');
+    row.setAttribute('r', String(target + 1));
+    sheetData.insertBefore(row, next.r);
+  }
+  const px = rpx(target) + (needPx - avail) + 12;
+  const pt = Math.min(409, +(px * 72 / 96).toFixed(2)); // Excel's tallest row is 409 pt
+  row.setAttribute('ht', String(pt));
+  row.setAttribute('customHeight', '1');
+  rowH.set(target, pt);
+  // Still not enough (more than one row's worth)? Spread over earlier empty rows too.
+  let left = needPx - avail - (pt * 96 / 72 - (px - (needPx - avail) - 12));
+  for (let i = target - 1; i > ar && left > 0; i--) {
+    let r2 = rows.find((r) => Number(r.getAttribute('r')) - 1 === i);
+    if (r2 && filled(r2)) break;
+    if (!r2) {
+      r2 = sheetDoc.createElementNS(sheetData.namespaceURI, sheetData.prefix ? `${sheetData.prefix}:row` : 'row');
+      r2.setAttribute('r', String(i + 1));
+      sheetData.insertBefore(r2, rows.find((r) => Number(r.getAttribute('r')) - 1 > i) || null);
+    }
+    const add = Math.min(left, 409 * 96 / 72 - rpx(i));
+    const pt2 = Math.min(409, +((rpx(i) + add) * 72 / 96).toFixed(2));
+    r2.setAttribute('ht', String(pt2));
+    r2.setAttribute('customHeight', '1');
+    rowH.set(i, pt2);
+    left -= add;
+  }
 }
 
 async function contentTypes(zip) {
