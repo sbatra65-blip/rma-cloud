@@ -63,12 +63,13 @@ function Shell() {
   else if ((m = route.match(/^\/console\/companies\/([0-9a-f-]{36})$/))) page = <CompanyPage id={m[1]} key={m[1]} appUrl={state.appUrl} />;
   else if (route === '/console/operators') page = <Operators />;
   else if (route === '/console/payment') page = <PaymentSettings />;
+  else if (route === '/console/look') page = <SigninLook />;
   else if (route === '/console/log') page = <ActivityLog />;
   else if (route === '/console/backup') page = <OffsiteBackup />;
   else if (route === '/console/profile') page = <ConsoleProfile op={state.op} onLogout={() => signOut('logout')} />;
   else page = <div className="panel"><h1>Page not found</h1><p className="muted"><Link to="/console">Back to companies</Link></p></div>;
 
-  const nav = [['/console', 'building', 'Companies'], ['/console/payment', 'shield', 'Payment details'], ['/console/operators', 'users', 'Operators'], ['/console/backup', 'database', 'Offsite backup'], ['/console/log', 'history', 'Activity log']];
+  const nav = [['/console', 'building', 'Companies'], ['/console/payment', 'shield', 'Payment details'], ['/console/look', 'home', 'Sign-in page'], ['/console/operators', 'users', 'Operators'], ['/console/backup', 'database', 'Offsite backup'], ['/console/log', 'history', 'Activity log']];
   const cur = (to) => (to === '/console' ? route === '/console' || route.startsWith('/console/companies') : route.startsWith(to));
   return (
     <div className="app">
@@ -924,6 +925,33 @@ function PaymentSettings() {
       </section>
       <div className="savebar"><button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save payment details'}</button></div>
     </form>
+  );
+}
+
+// Sign-in page: the 3D service story beside the login form. On by default; switch off here for everyone.
+function SigninLook() {
+  const toast = useToast();
+  const [data, reload, error] = useLoad(() => get('/api/console/look'));
+  const [busy, setBusy] = useState(false);
+  if (error && !data) return <ErrorPanel error={error} retry={reload} />;
+  if (!data) return <Skeleton rows={2} />;
+  async function flip(on) {
+    setBusy(true);
+    try { await post('/api/console/look', { signin3d: on }); await reload(); toast(on ? '3D animation switched on' : '3D animation switched off'); }
+    catch (x) { toast(x.message, true); } finally { setBusy(false); }
+  }
+  return (
+    <>
+      <div className="page-head"><div><h1>Sign-in page</h1><p className="muted">What everyone sees before they log in.</p></div></div>
+      <section className="panel">
+        <h2>3D animation</h2>
+        <div className="stack">
+          <label className="check"><input type="checkbox" checked={data.signin3d} disabled={busy} onChange={(e) => flip(e.target.checked)} />
+            Show the 3D service story (printer breaks down, call the service centre, RMA, OEM, part back to the customer)</label>
+          <p className="small muted">Takes effect the next time the sign-in page opens. Visitors can also pause it on the page, and phones set to reduce motion see one still picture.</p>
+        </div>
+      </section>
+    </>
   );
 }
 

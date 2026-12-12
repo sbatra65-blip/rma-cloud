@@ -404,6 +404,16 @@ dialog[open] { animation: dlg-in 0.28s var(--ease-out); }
 .auth-art p { opacity: 0.78; max-width: 42ch; margin-top: 12px; }
 .auth-art ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; font-weight: 600; opacity: 0.9; }
 .auth-art li { display: flex; gap: 10px; align-items: center; }
+.auth-3d { height: 280px; margin: -8px -24px; position: relative; }
+@media (min-width: 960px) { .auth-3d { height: clamp(340px, 50vh, 520px); } }
+.auth-3d-cap { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); margin: 0; display: flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; border-radius: 999px; background: rgba(15, 13, 45, 0.72); font-weight: 600; font-size: 0.92rem; white-space: nowrap; }
+.auth-3d canvas { pointer-events: none; }
+.auth-3d-pause { position: absolute; right: 24px; top: 8px; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.3); background: rgba(15, 13, 45, 0.5); color: #fff; font: inherit; font-size: 0.78rem; cursor: pointer; }
+.auth-3d-pause:hover { background: rgba(15, 13, 45, 0.8); }
+.auth-3d-pause:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .auth-3d-pause { display: none; } }
+.auth-3d-cap b { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--c, #6b6f8f); font-size: 0.85rem; }
+.auth-3d canvas { width: 100%; height: 100%; display: block; }
 .auth-art .line { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; max-width: 460px; }
 .auth-art .line i { height: 10px; border-radius: 999px; background: var(--c); opacity: 0.25; animation: flow 7s linear infinite; }
 .auth-art .line i:nth-child(1) { animation-delay: 0s; } .auth-art .line i:nth-child(2) { animation-delay: 1s; }

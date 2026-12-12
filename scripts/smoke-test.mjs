@@ -850,6 +850,16 @@ r = await third('POST', '/api/auth/login', { companyCode: 'SCP', email: 'owner@e
 ok(r.status === 403 && /ended on/.test(r.data.error) && r.data.code === 'access_ended', 'expired company: login refused with clear message');
 r = await opc('POST', '/api/console/payment', { payment: { payeeName: 'Infinite Solutions', bankName: 'HDFC Bank', accountNo: '50200012345678', ifsc: 'hdfc0001234', upiId: 'infinite@hdfcbank', priceNote: 'Unlimited ₹7,999/month + GST' } });
 ok(r.status === 200 && r.data.payment.ifsc === 'HDFC0001234', 'console saves payment details');
+r = await fetch(`${BASE}/api/setup`).then((x) => x.json());
+ok(r.signin3d === true, 'sign-in 3D animation on by default');
+r = await opc('POST', '/api/console/look', { signin3d: false });
+ok(r.status === 200 && r.data.signin3d === false, 'console switches sign-in animation off');
+r = await fetch(`${BASE}/api/setup`).then((x) => x.json());
+ok(r.signin3d === false, 'sign-in page told animation is off');
+r = await opc('POST', '/api/console/look', { signin3d: true });
+ok(r.data.signin3d === true, 'console switches sign-in animation back on');
+r = await fetch(`${BASE}/api/console/look`);
+ok(r.status === 401 || r.status === 403, 'animation switch needs a console login');
 r = await opc('POST', '/api/console/payment', { payment: { ifsc: 'BAD' } });
 ok(r.status === 422 && r.data.fields?.ifsc, 'bad IFSC refused');
 r = await third('POST', '/api/auth/login', { companyCode: 'SCP', email: 'owner@example.com', password: PW2 });

@@ -1415,6 +1415,8 @@ async function handleConsole(request, env, ctx, url, path, method, client) {
     const st = await runOffsite(env, { how: `console (${op.name})`, maxMs: 60e3, op, ip: client.ip });
     return respond({ ready: true, status: st });
   }
+  if (path === '/api/console/look' && method === 'GET') return respond(await dcall(env, 'consoleLookGet', {}));
+  if (path === '/api/console/look' && method === 'POST') return respond(await dcall(env, 'consoleLookSave', { op, signin3d: (await body(request)).signin3d, ip: client.ip }));
   if (path === '/api/console/payment' && method === 'GET') return respond(await dcall(env, 'consolePaymentGet', {}));
   if (path === '/api/console/payment' && method === 'POST') return respond(await dcall(env, 'consolePaymentSave', { op, payment: (await body(request)).payment, ip: client.ip }));
   m = path.match(/^\/api\/console\/companies\/([0-9a-f-]{36})\/(extend-trial|mark-paid)$/);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { get, post } from '../api.js';
+import Auth3D from '../Auth3D.jsx';
 import { Field, Icon, BrandLogo, Logo, Wordmark, Strength, VersionLabel, passwordScore, PaymentBox } from '../ui.jsx';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/;
@@ -12,7 +13,7 @@ function initialMode() {
   return { '/setup': 'setup', '/invite': 'invite', '/forgot-password': 'forgot', '/reset-password': 'reset', '/signup': 'signup' }[location.pathname] || 'login';
 }
 
-function Art() {
+function Art({ show3d }) {
   return (
     <div className="auth-art">
       <div className="brand"><BrandLogo height={52} /><span style={{ fontSize: '1.35rem' }}><Wordmark /></span></div>
@@ -20,6 +21,7 @@ function Art() {
         <h1>Every faulty part, from customer to OEM and back.</h1>
         <p>Raise RMAs with photos, generate the OEM form, batch dispatches and close the loop — from the office or the service bench.</p>
       </div>
+      {show3d && <Auth3D />}
       <div className="line" aria-hidden="true">
         {['--s-open', '--s-await', '--s-oem', '--s-toem', '--s-back', '--s-tocust', '--s-closed'].map((c) => <i key={c} style={{ '--c': `var(${c})` }} />)}
       </div>
@@ -38,6 +40,7 @@ export default function Auth({ onSignedIn, reason }) {
   const [token] = useState(() => new URLSearchParams(location.hash.slice(1)).get('token') || '');
   const [notice, setNotice] = useState('');
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [show3d, setShow3d] = useState(false);
   useEffect(() => {
     const paths = { setup: '/setup', invite: '/invite', forgot: '/forgot-password', reset: '/reset-password', login: '/login', signup: '/signup' };
     history.replaceState({}, '', paths[mode]);
@@ -45,12 +48,13 @@ export default function Auth({ onSignedIn, reason }) {
   useEffect(() => {
     get('/api/setup').then((r) => {
       setNeedsSetup(r.needsSetup);
+      setShow3d(r.signin3d !== false);
       if (r.needsSetup && mode === 'login') setMode('setup');
     }).catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="auth">
-      <Art />
+      <Art show3d={show3d} />
       <div className="auth-card">
         {mode === 'login' && <Login onSignedIn={onSignedIn} reason={reason} notice={notice} toForgot={() => setMode('forgot')} needsSetup={needsSetup} toSetup={() => setMode('setup')} toSignup={() => setMode('signup')} />}
         {mode === 'signup' && <Signup toLogin={() => setMode('login')} />}

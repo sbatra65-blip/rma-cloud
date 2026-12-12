@@ -195,7 +195,7 @@ export class Directory extends DurableObject {
       'consoleNeedsSetup', 'consoleSetupStart', 'consoleEnrollFinish', 'consoleLogin', 'consoleVerify', 'consoleTouch', 'consoleLogout',
       'consoleMe', 'consoleChangePassword', 'consoleRecoveryCodes', 'consoleOperators', 'consoleInviteOperator', 'consoleInviteCheck',
       'consoleInviteStart', 'consoleUpdateOperator', 'consoleResetOperator', 'consoleLogView', 'consoleCompanies', 'consoleCompany',
-      'signup', 'securityGet', 'securitySet', 'billingInfo', 'billingCreate', 'billingApply', 'billingFailed', 'trackLimit', 'companyPublic', 'companiesByPrefix', 'operatorEmails', 'providerDigest', 'consoleRemindInfo', 'consoleCreateCompany', 'consoleUpdateCompany', 'consoleDeleteCheck', 'consoleDeleteFinish', 'consoleExportLog', 'consoleExtendTrial', 'consoleMarkPaid', 'consolePaymentGet', 'consolePaymentSave', 'importSignal', 'accessNotices', 'consoleSignOutAll', 'consoleAct',
+      'signup', 'securityGet', 'securitySet', 'billingInfo', 'billingCreate', 'billingApply', 'billingFailed', 'trackLimit', 'companyPublic', 'companiesByPrefix', 'operatorEmails', 'providerDigest', 'consoleRemindInfo', 'consoleCreateCompany', 'consoleUpdateCompany', 'consoleDeleteCheck', 'consoleDeleteFinish', 'consoleExportLog', 'consoleExtendTrial', 'consoleMarkPaid', 'consolePaymentGet', 'consolePaymentSave', 'consoleLookGet', 'consoleLookSave', 'importSignal', 'accessNotices', 'consoleSignOutAll', 'consoleAct',
       'offsiteCompanies', 'offsiteExport', 'offsiteStatusGet', 'offsiteStatusSave', 'offsitePurgeList', 'offsitePurgeDone',
     ];
     if (!allowed.includes(method)) return { error: { status: 400, message: 'Unknown action' } };
@@ -272,7 +272,7 @@ export class Directory extends DurableObject {
 
   // ---------- First-run setup (only while nobody has finished setting up a login) ----------
   needsSetup() {
-    return { needsSetup: !this.one('SELECT 1 AS x FROM users WHERE totp_enabled = 1 LIMIT 1') };
+    return { needsSetup: !this.one('SELECT 1 AS x FROM users WHERE totp_enabled = 1 LIMIT 1'), signin3d: this.signin3dOn() };
   }
 
   async setupStart({ name, email, password, companyName, companyCode, ticketPrefix, ip }) {
@@ -1259,6 +1259,15 @@ export class Directory extends DurableObject {
     const amt = Number(amount) > 0 ? `; ₹${Math.round(Number(amount)).toLocaleString('en-IN')} received` : '';
     this.cLog(op, 'company_paid', { companyId: id, detail: `${c.name} (${c.code}): paid until ${dmy(validUntil)}${amt}${ref ? ` (${ref})` : ''}${adv}`, ip });
     return this.consoleCompany({ op, id });
+  }
+  // Sign-in page 3D story: on unless switched off in the console (stored as '0').
+  signin3dOn() { return this.one("SELECT value FROM meta WHERE key = 'signin3d'")?.value !== '0'; }
+  consoleLookGet() { return { signin3d: this.signin3dOn() }; }
+  consoleLookSave({ op, signin3d, ip }) {
+    const on = !!signin3d;
+    this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('signin3d', ?)", on ? '1' : '0');
+    this.cLog(op, 'signin_animation', { detail: on ? 'turned on' : 'turned off', ip });
+    return this.consoleLookGet();
   }
   // Bank / UPI details shown to companies on the trial banner, read-only screen and locked login.
   consolePaymentGet() { return { payment: this.paymentInfo() || {}, trial: TRIAL }; }
