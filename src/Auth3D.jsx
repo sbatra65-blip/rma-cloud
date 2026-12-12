@@ -213,7 +213,37 @@ export default function Auth3D() {
         cust.add(m);
         return m;
       });
-      const okRing = add(cust, new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.07, 12, 48), mat(0x4a8f37, { emissive: 0x4a8f37, emissiveIntensity: 1.2 })), 0.1, 2.35, -0.1);
+      // Faces above the printer: sad while it is down, happy once it works again.
+      const face = (bg, happy) => (g, w, h) => {
+        const r = w / 2 - 6;
+        g.fillStyle = bg; g.beginPath(); g.arc(w / 2, h / 2, r, 0, Math.PI * 2); g.fill();
+        g.lineWidth = 8; g.strokeStyle = 'rgba(0,0,0,0.25)'; g.stroke();
+        g.fillStyle = '#1e1b4b';
+        g.beginPath(); g.arc(w * 0.36, h * 0.4, w * 0.06, 0, Math.PI * 2); g.arc(w * 0.64, h * 0.4, w * 0.06, 0, Math.PI * 2); g.fill();
+        g.strokeStyle = '#1e1b4b'; g.lineWidth = w * 0.06; g.lineCap = 'round';
+        g.beginPath();
+        if (happy) g.arc(w / 2, h * 0.52, w * 0.2, 0.15 * Math.PI, 0.85 * Math.PI);
+        else g.arc(w / 2, h * 0.78, w * 0.2, 1.15 * Math.PI, 1.85 * Math.PI);
+        g.stroke();
+        if (!happy) { g.fillStyle = '#5ad1e6'; g.beginPath(); g.ellipse(w * 0.3, h * 0.56, w * 0.035, w * 0.06, 0, 0, Math.PI * 2); g.fill(); } // tear
+      };
+      const sadFace = sprite(canvasTexture(THREE, 256, 256, face('#f5c542', false)), 1.05, 1.05);
+      const happyFace = sprite(canvasTexture(THREE, 256, 256, face('#7fd36b', true)), 1.05, 1.05);
+      sadFace.position.set(0.1, 2.35, -0.1); happyFace.position.set(0.1, 2.35, -0.1);
+      cust.add(sadFace); cust.add(happyFace);
+      // Confetti burst when the printer works again (positions worked out from time, so any frame can be drawn).
+      let seed = 7;
+      const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+      const CONF = ['#c03a96', '#5ad1e6', '#f5c542', '#4a8f37', '#6e68ae', '#ff7a59', '#ffffff'];
+      const confettiGeo = new THREE.PlaneGeometry(0.15, 0.08);
+      const confetti = Array.from({ length: 110 }, (_, i) => {
+        const m = new THREE.Mesh(confettiGeo, new THREE.MeshBasicMaterial({ color: CONF[i % CONF.length], side: THREE.DoubleSide, transparent: true }));
+        const a = rnd() * Math.PI * 2; const up = 2.6 + rnd() * 2.2; const out = 0.6 + rnd() * 1.6;
+        m.userData = { vx: Math.cos(a) * out, vz: Math.sin(a) * out, vy: up, spin: 4 + rnd() * 10, delay: rnd() * 0.25, ax: rnd() * 3, az: rnd() * 3 };
+        m.visible = false;
+        cust.add(m);
+        return m;
+      });
 
       // Service office: two-storey building with lit windows and a sign.
       const off = new THREE.Group();
@@ -344,9 +374,22 @@ export default function Auth3D() {
         else { placeVan(roadCO, span(s, 20.5, 23.6), false); vanBox.visible = false; }
 
         // 7: fixed
-        okRing.visible = s >= 19.5;
-        okRing.rotation.y = s * 2;
-        okRing.scale.setScalar(span(s, 19.5, 20.1));
+        sadFace.visible = broken;
+        sadFace.scale.setScalar(1.05 * span(s, 1.2, 1.6));
+        sadFace.position.y = 2.35 + Math.sin(s * 2.2) * 0.06;
+        happyFace.visible = s >= 19.5;
+        happyFace.scale.setScalar(1.05 * (span(s, 19.5, 19.9) + Math.max(0, Math.sin((s - 19.5) * 8)) * 0.08 * (1 - span(s, 19.9, 21))));
+        happyFace.position.y = 2.35 + Math.abs(Math.sin(s * 3)) * 0.08;
+        confetti.forEach((m) => {
+          const d = m.userData; const dt = s - 19.5 - d.delay;
+          m.visible = dt > 0 && dt < 3.6;
+          if (!m.visible) return;
+          const drag = 1 - Math.min(0.6, dt * 0.18);
+          m.position.set(0.1 + d.vx * dt * drag, 2.4 + d.vy * dt - 2.4 * dt * dt + Math.max(0, dt - 1.2) * 1.1, -0.1 + d.vz * dt * drag);
+          if (m.position.y < 0.08) m.position.y = 0.08;
+          m.rotation.set(d.ax + dt * d.spin, d.az + dt * d.spin * 0.7, dt * d.spin * 0.5);
+          m.material.opacity = 1 - span(dt, 2.6, 3.6);
+        });
         labels.forEach((m, i) => { const lp = ((s + i * 2.5) % 4) / 4; m.scale.y = Math.max(0.02, Math.min(1, lp * 1.8)); });
         hh.position.y = 1.0 + Math.sin(s * 1.4) * 0.06;
 
