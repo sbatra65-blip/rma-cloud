@@ -229,8 +229,9 @@ export default function Auth3D() {
       };
       const sadFace = sprite(canvasTexture(THREE, 256, 256, face('#f5c542', false)), 1.05, 1.05);
       const happyFace = sprite(canvasTexture(THREE, 256, 256, face('#7fd36b', true)), 1.05, 1.05);
-      sadFace.position.set(0.1, 2.35, -0.1); happyFace.position.set(0.1, 2.35, -0.1);
+      sadFace.position.set(0.1, 2.2, -0.1); happyFace.position.set(0.1, 2.2, -0.1);
       cust.add(sadFace); cust.add(happyFace);
+      const okRing = add(cust, new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.055, 12, 56), mat(0x4a8f37, { emissive: 0x4a8f37, emissiveIntensity: 1.2 })), 0.1, 2.35, -0.1); // green tick ring around the happy face
       // Confetti burst when the printer works again (positions worked out from time, so any frame can be drawn).
       let seed = 7;
       const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
@@ -376,10 +377,15 @@ export default function Auth3D() {
         // 7: fixed
         sadFace.visible = broken;
         sadFace.scale.setScalar(1.05 * span(s, 1.2, 1.6));
-        sadFace.position.y = 2.35 + Math.sin(s * 2.2) * 0.06;
+        sadFace.position.y = 2.2 + Math.sin(s * 2.2) * 0.06;
         happyFace.visible = s >= 19.5;
         happyFace.scale.setScalar(1.05 * (span(s, 19.5, 19.9) + Math.max(0, Math.sin((s - 19.5) * 8)) * 0.08 * (1 - span(s, 19.9, 21))));
-        happyFace.position.y = 2.35 + Math.abs(Math.sin(s * 3)) * 0.08;
+        happyFace.position.y = 2.2 + Math.abs(Math.sin(s * 3)) * 0.08;
+        okRing.visible = s >= 19.5;
+        okRing.position.y = happyFace.position.y;
+        cust.updateWorldMatrix(true, false);
+        okRing.quaternion.copy(cust.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(camera.quaternion)); // a halo facing the viewer
+        okRing.scale.setScalar(Math.max(0.001, span(s, 19.5, 20.1) * (1 + Math.sin(s * 4) * 0.05)));
         confetti.forEach((m) => {
           const d = m.userData; const dt = s - 19.5 - d.delay;
           m.visible = dt > 0 && dt < 3.6;
