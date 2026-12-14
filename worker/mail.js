@@ -175,6 +175,32 @@ export function reminderEmail({ appName, appUrl, companyName, items, recipientNa
   return { subject: `${companyName}: ${items.length} RMA${items.length === 1 ? '' : 's'} need attention`, html, text };
 }
 
+// Chaser to an OEM: one email listing all its RMAs still waiting for an OEM RMA number or the replacement part.
+export function oemChaseEmail({ companyName, company = {}, oemName, rmas }) {
+  const n = rmas.length;
+  const needRma = rmas.some((r) => r.kind === 'oem_rma');
+  const needPart = rmas.some((r) => r.kind === 'oem_part');
+  const ask = needRma && needPart ? 'share the OEM RMA numbers and the status of the replacement parts'
+    : needRma ? 'share the OEM RMA numbers' : 'share the status of the replacement parts';
+  const dmy = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}` : iso || '');
+  const cols = ['#', 'Our RMA', 'OEM RMA', 'Model', 'Printer serial', 'Part', 'Part serial', 'Waiting since', 'Days', 'Needed'];
+  const cell = 'padding:6px 8px;border:1px solid #cfd6e0;text-align:left;vertical-align:top';
+  const rows = rmas.map((r, i) => [i + 1, r.ticket_no, r.oem_rma_number || '-', r.model, r.serial, r.part, r.part_sn || '-', dmy(r.since), r.days,
+    `${r.need}${r.count > 1 ? ` (reminder ${r.count})` : ''}`]);
+  const sig = [companyName, company.contact, company.email, company.phone].filter(Boolean);
+  const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#111">
+<p>Dear ${esc(oemName ? `${oemName} team` : 'Team')},</p>
+<p>This is a reminder about ${n === 1 ? 'the RMA below, which is' : `the ${n} RMAs below, which are`} still pending. Please ${ask}.</p>
+<table style="border-collapse:collapse;font-size:13px"><tr>${cols.map((c) => `<th style="${cell};background:#eef1f6">${esc(c)}</th>`).join('')}</tr>
+${rows.map((r) => `<tr>${r.map((v) => `<td style="${cell}">${esc(v)}</td>`).join('')}</tr>`).join('\n')}</table>
+<p>Kind regards,<br>${sig.map(esc).join('<br>')}</p></div>`;
+  const text = `Dear ${oemName ? `${oemName} team` : 'Team'},\n\nThis is a reminder about ${n === 1 ? 'the RMA below, which is' : `the ${n} RMAs below, which are`} still pending. Please ${ask}.\n\n`
+    + rows.map((r) => `${r[0]}. ${r[1]} | OEM RMA: ${r[2]} | ${r[3]} ${r[4]} | ${r[5]} ${r[6]} | since ${r[7]} (${r[8]} days) | ${r[9]}`).join('\n')
+    + `\n\nKind regards,\n${sig.join('\n')}`;
+  const subject = `Reminder: ${n} RMA${n === 1 ? '' : 's'} pending${oemName ? ` with ${oemName}` : ''} - ${companyName}`;
+  return { subject, html, text };
+}
+
 export function oemEmailHtml(body) {
   // Plain text body from the template, kept as written; bullets and line breaks preserved.
   return `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:14px;color:#111">${esc(body).replace(/\n/g, '<br>')}</div>`;

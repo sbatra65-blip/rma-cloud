@@ -8,6 +8,7 @@ import { backupMethods } from './backup.js';
 import { draftMethods } from './drafts.js';
 import { conversionMethods } from './conversions.js';
 import { mailSenderMethods } from './mailsender.js';
+import { chaseMethods, migrateChase } from './chase.js';
 import { DurableObject } from 'cloudflare:workers';
 import { uuid } from './crypto.js';
 import { Checker, ValidationError, today, istParts, daysBetween } from './validate.js';
@@ -87,6 +88,10 @@ export const DEFAULT_SETTINGS = {
   reminder_emails: '1',
   reminder_extra_to: '',
   awaiting_days: '3',
+  staff_list_days: '1',
+  staff_stuck_days: '0',
+  oem_chase_rma_days: '0',
+  oem_chase_part_days: '0',
   head_claim_limit: '2',
   customer_updates: '1',
   backup_email: 'weekly',
@@ -156,7 +161,7 @@ export class Company extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    ctx.blockConcurrencyWhile(async () => this.migrate());
+    ctx.blockConcurrencyWhile(async () => { this.migrate(); migrateChase(this.sql); });
   }
 
   // Transactions that block deleting the company from the console (masters and settings do not count).
@@ -483,7 +488,7 @@ export class Company extends DurableObject {
       mailSenderGet: 'admin', mailSenderSave: 'admin', mailSenderRemove: 'admin',
       getSettings: 'read', saveSettings: 'admin', putTemplate: 'admin', deleteTemplate: 'admin', putLogo: 'admin', deleteLogo: 'admin', auditLog: 'admin',
       // system (cron)
-      reminderDigest: 'system',
+      reminderDigest: 'system', reminderRun: 'system', reminderMark: 'system', reminderPreview: 'admin',
       // care pack (finer role checks inside each method)
       cpList: 'read', cpRegistry: 'read', cpGet: 'read', cpFindSerial: 'read', cpCustomers: 'read', cpSerials: 'read', cpPending: 'read',
       cpPoCandidates: 'read', cpGetPdf: 'read', cpDraftGet: 'read', cpOverrideLog: 'read',
@@ -530,7 +535,7 @@ export class Company extends DurableObject {
     const logo = this.one('SELECT updated_at FROM files WHERE id = ?', 'company_logo');
     const since = user?.trialStarted ? Date.parse(`${user.trialStarted}T00:00:00+05:30`) : 0;
     const trialRmasUsed = user?.plan === 'trial' ? this.one('SELECT COUNT(*) AS n FROM tickets WHERE COALESCE(is_imported, 0) = 0 AND created_at >= ?', since).n : null;
-    return { ...s, ...this.cpSettings(), bulk_photos: s.bulk_photos !== '0', config_read: s.config_read !== '0', template: tpl || null, logoAt: logo?.updated_at || null, trialRmasUsed };
+    return { ...s, ...this.cpSettings(), reminder_plan: this.reminderPlan(), bulk_photos: s.bulk_photos !== '0', config_read: s.config_read !== '0', template: tpl || null, logoAt: logo?.updated_at || null, trialRmasUsed };
   }
   saveSettings(user, b) {
     const c = new Checker(b);
@@ -541,6 +546,10 @@ export class Company extends DurableObject {
       .text('oem_rma_email_subject', { max: 300, label: 'Subject template' }).text('oem_rma_email_body', { max: 8000, label: 'Body template' })
       .bool('reminder_emails').text('reminder_extra_to', { max: 1000, label: 'Extra reminder recipients' })
       .number('awaiting_days', { min: 1, max: 60, int: true, label: 'Days before chasing OEM' })
+      .number('staff_list_days', { min: 0, max: 60, int: true, label: 'Staff reminder list every (days)' })
+      .number('staff_stuck_days', { min: 0, max: 90, int: true, label: 'Stuck RMA alert after (days)' })
+      .number('oem_chase_rma_days', { min: 0, max: 90, int: true, label: 'Chase OEM for RMA number after (days)' })
+      .number('oem_chase_part_days', { min: 0, max: 180, int: true, label: 'Chase OEM for the part after (days)' })
       .number('head_claim_limit', { min: 0, max: 20, int: true, label: 'Print-head RMAs per printer before a reason is needed' })
       .bool('customer_updates')
       .text('backup_email', { max: 10, label: 'Backup email' }).text('backup_extra_to', { max: 1000, label: 'Also send backups to' });
@@ -555,6 +564,8 @@ export class Company extends DurableObject {
     }
     if (!splitEmails(v.oem_rma_email_to).length) c.fail('oem_rma_email_to', 'Enter at least one OEM email address');
     c.done();
+    for (const k of ['staff_list_days', 'staff_stuck_days', 'oem_chase_rma_days', 'oem_chase_part_days']) if (v[k] === null || v[k] === undefined || v[k] === '') v[k] = 0;
+    v.reminder_emails = '1'; // replaced by staff_list_days (0 = off)
     for (const k of SETTING_KEYS) {
       const val = v[k] === null || v[k] === undefined ? '' : String(v[k]);
       this.sql.exec('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', `set:${k}`, val);
@@ -591,12 +602,20 @@ export class Company extends DurableObject {
     const r = record || {};
     const id = r.id ? Number(r.id) : null;
     if (kind === 'oems') {
-      const v = new Checker(r).text('code', { required: true, max: 40, label: 'Code' }).text('name', { required: true, max: 200, label: 'Name' }).bool('active').done();
+      const c = new Checker(r).text('code', { required: true, max: 40, label: 'Code' }).text('name', { required: true, max: 200, label: 'Name' }).bool('active')
+        .text('chase_to', { max: 1000, label: 'Reminder emails To' }).text('chase_cc', { max: 1000, label: 'Reminder emails Cc' });
+      for (const k of ['chase_to', 'chase_cc']) {
+        const bad = splitEmails(c.out[k], true).filter((e) => !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(e));
+        if (bad.length) c.fail(k, `Not a valid email: ${bad[0]}`);
+      }
+      const v = c.done();
       v.code = v.code.toUpperCase();
+      const chaseTo = splitEmails(v.chase_to).join(', ') || null;
+      const chaseCc = splitEmails(v.chase_cc).join(', ') || null;
       const clash = this.one('SELECT id FROM oems WHERE code = ? AND id != ?', v.code, id || 0);
       if (clash) throw new ValidationError({ code: 'Another OEM already uses this code' });
-      if (id) this.sql.exec('UPDATE oems SET code = ?, name = ?, active = ? WHERE id = ?', v.code, v.name, v.active, id);
-      else this.sql.exec('INSERT INTO oems (code, name, active, created_at) VALUES (?,?,1,?)', v.code, v.name, now);
+      if (id) this.sql.exec('UPDATE oems SET code = ?, name = ?, active = ?, chase_to = ?, chase_cc = ? WHERE id = ?', v.code, v.name, v.active, chaseTo, chaseCc, id);
+      else this.sql.exec('INSERT INTO oems (code, name, active, created_at, chase_to, chase_cc) VALUES (?,?,1,?,?,?)', v.code, v.name, now, chaseTo, chaseCc);
     } else if (kind === 'products') {
       const v = new Checker(r).int('oem_id', { required: true, label: 'OEM' }).text('code', { required: true, max: 40, label: 'Code' })
         .text('name', { required: true, max: 200, label: 'Name' }).bool('active').done();
@@ -1146,6 +1165,9 @@ export class Company extends DurableObject {
     return { items, awaitingDays: chase, carePack: this.cpReminders() };
   }
 
+  // Admin preview of what the next reminder run would send (nothing is sent or marked).
+  reminderPreview(user) { return this.reminderRun(user); }
+
   // For the 9 am email: reminders plus settings, so the Worker can send one digest per company.
   reminderDigest(user) {
     const s = this.settings();
@@ -1560,4 +1582,4 @@ export function parseLooseDate(v) {
   return { date, ms };
 }
 
-Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods);
+Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods);

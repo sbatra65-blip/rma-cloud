@@ -1027,3 +1027,5 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 /* Email sending status lines */
 .ok-text { color: var(--ok, #2e7d32); }
 .err-text { color: var(--danger, #b42318); }
+
+.subhead { font-size: 0.95rem; margin: 14px 0 8px; }

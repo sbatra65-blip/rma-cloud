@@ -15,7 +15,9 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
     company_address: s0.company_address, company_city: s0.company_city,
     oem_rma_email_to: s0.oem_rma_email_to, oem_rma_email_cc: s0.oem_rma_email_cc, oem_rma_email_bcc: s0.oem_rma_email_bcc || '', oem_photo_size: s0.oem_photo_size || 'large',
     oem_rma_email_subject: s0.oem_rma_email_subject, oem_rma_email_body: s0.oem_rma_email_body,
-    reminder_emails: s0.reminder_emails !== '0', reminder_extra_to: s0.reminder_extra_to, awaiting_days: s0.awaiting_days,
+    reminder_extra_to: s0.reminder_extra_to, awaiting_days: s0.awaiting_days,
+    staff_list_days: s0.reminder_plan?.listDays ?? 1, staff_stuck_days: s0.reminder_plan?.stuckDays ?? 0,
+    oem_chase_rma_days: s0.reminder_plan?.rmaDays ?? 0, oem_chase_part_days: s0.reminder_plan?.partDays ?? 0,
     head_claim_limit: s0.head_claim_limit ?? '2', customer_updates: s0.customer_updates !== '0',
     backup_email: s0.backup_email || 'weekly', backup_extra_to: s0.backup_extra_to || '',
   });
@@ -64,6 +66,11 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
   async function downloadTpl() {
     const res = await api('GET', '/api/template', undefined, { raw: true });
     downloadBlob(await res.blob(), tpl?.name || 'RMA_EXCEL_TEMPLATE.xlsx');
+  }
+  const [pv, setPv] = useState(null);
+  async function preview() {
+    setBusy('preview');
+    try { setPv(await get('/api/reminders/preview')); } catch (err) { toast(err.message, true); } finally { setBusy(''); }
   }
   async function test() {
     setBusy('test');
@@ -155,16 +162,32 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
 
       <BackupPanel user={user} f={f} set={set} errors={errors} />
 
-      <section className="panel">
-        <h2>Daily reminder email</h2>
-        <div className="stack">
-          <label className="check"><input type="checkbox" checked={f.reminder_emails} onChange={set('reminder_emails')} />Email Admins and Managers at 9 am when RMAs need a next step</label>
-          <div className="fields">
-            <Field label="Also send to" error={errors.reminder_extra_to} hint="Optional, separate with commas"><input type="text" value={f.reminder_extra_to} onChange={set('reminder_extra_to')} /></Field>
-            <Field label="Chase OEM after (days)" error={errors.awaiting_days}><input type="number" min="1" max="60" value={f.awaiting_days} onChange={set('awaiting_days')} /></Field>
-          </div>
-          <div><button type="button" className="btn ghost small" disabled={busy === 'test'} onClick={test}><Icon name="mail" size={16} /> {busy === 'test' ? 'Sending…' : `Send me a test (${user.email})`}</button></div>
+      <section className="panel" id="reminders">
+        <h2>Reminders</h2>
+        <p className="muted small">Checked every morning at 9 am. Enter 0 to switch a reminder off.</p>
+        <h3 className="subhead">To your staff (Admins and Managers)</h3>
+        <div className="fields">
+          <Field label="Send the 'needs a next step' list every (days)" error={errors.staff_list_days} hint="1 = every day, 7 = once a week, 0 = never">
+            <input type="number" min="0" max="60" value={f.staff_list_days} onChange={set('staff_list_days')} /></Field>
+          <Field label="Flag an RMA stuck in one step after (days)" error={errors.staff_stuck_days} hint="Then again every same number of days until it moves on. 0 = off">
+            <input type="number" min="0" max="90" value={f.staff_stuck_days} onChange={set('staff_stuck_days')} /></Field>
+          <Field label="Also send staff reminders to" error={errors.reminder_extra_to} hint="Optional, separate with commas"><input type="text" value={f.reminder_extra_to} onChange={set('reminder_extra_to')} /></Field>
+          <Field label="Waiting for OEM RMA number: show as late after (days)" error={errors.awaiting_days} hint="Marks it red on the dashboard and reminders list">
+            <input type="number" min="1" max="60" value={f.awaiting_days} onChange={set('awaiting_days')} /></Field>
         </div>
+        <h3 className="subhead">To the OEM (sent automatically)</h3>
+        <div className="fields">
+          <Field label="No OEM RMA number yet: remind the OEM after (days)" error={errors.oem_chase_rma_days} hint="Counted from the OEM email. 0 = off">
+            <input type="number" min="0" max="90" value={f.oem_chase_rma_days} onChange={set('oem_chase_rma_days')} /></Field>
+          <Field label="Part not back from OEM: remind the OEM after (days)" error={errors.oem_chase_part_days} hint="Counted from dispatch to the OEM. 0 = off">
+            <input type="number" min="0" max="180" value={f.oem_chase_part_days} onChange={set('oem_chase_part_days')} /></Field>
+        </div>
+        <p className="muted small" style={{ marginTop: 10 }}>One email per OEM listing all its pending RMAs, repeated every same number of days until the RMA moves on. It goes to the OEM's "Reminder emails" addresses in Masters &rarr; OEMs, or else to the OEM email To/Cc above, with your Always Bcc, from your Email sending setting below. Each reminder is noted in the RMA's history.</p>
+        <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <button type="button" className="btn ghost small" disabled={busy === 'test'} onClick={test}><Icon name="mail" size={16} /> {busy === 'test' ? 'Sending…' : `Send me a test (${user.email})`}</button>
+          <button type="button" className="btn ghost small" disabled={busy === 'preview'} onClick={preview}>{busy === 'preview' ? 'Checking…' : 'Preview the next reminders'}</button>
+        </div>
+        {pv && <ReminderPreview pv={pv} />}
       </section>
 
       <div className="savebar"><button className="btn primary" disabled={busy === 'save'}>{busy === 'save' ? 'Saving…' : 'Save settings'}</button></div>
@@ -638,5 +661,25 @@ function MailSenderPanel({ user }) {
           <span className="muted small">Your saved login is kept, so you can switch back any time.</span></div>
       )}
     </section>
+  );
+}
+
+// What the next 9 am run would send, using the saved settings.
+function ReminderPreview({ pv }) {
+  const staff = (pv.staffList?.items?.length || 0) + (pv.staffList?.carePack?.length || 0);
+  return (
+    <div className="callout" style={{ marginTop: 12, display: 'block' }}>
+      <p style={{ margin: '0 0 6px' }}><b>Next run (saved settings):</b></p>
+      <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
+        <li>Staff list: {pv.staffList ? `${staff} item${staff === 1 ? '' : 's'}` : 'not due'}</li>
+        <li>Stuck RMAs flagged to staff: {pv.stuck.length}{pv.stuck.length ? ` (${pv.stuck.slice(0, 5).map((s) => s.ticket_no).join(', ')}${pv.stuck.length > 5 ? '…' : ''})` : ''}</li>
+        {pv.oemGroups.length === 0 && <li>OEM reminders: none due</li>}
+        {pv.oemGroups.map((g, i) => (
+          <li key={i}>OEM reminder{g.oemName ? ` to ${g.oemName}` : ''}: {g.rmas.length} RMA{g.rmas.length === 1 ? '' : 's'} ({g.rmas.slice(0, 5).map((r) => r.ticket_no).join(', ')}{g.rmas.length > 5 ? '…' : ''})
+            {' '}&rarr; {g.to.length ? g.to.join(', ') : <b>no OEM address set</b>}{g.cc.length ? `, cc ${g.cc.join(', ')}` : ''}</li>
+        ))}
+      </ul>
+      <p className="muted small" style={{ margin: '6px 0 0' }}>Save settings first if you changed any numbers.</p>
+    </div>
   );
 }

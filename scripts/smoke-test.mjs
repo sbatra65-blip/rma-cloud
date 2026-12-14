@@ -435,6 +435,7 @@ ok(r.data.to === 'oem@tsc.example, service@partner.example' && r.data.cc === 'bo
     mock.kill();
   }
 }
+
 r = await owner('POST', `/api/conversions/${conv2.id}/email/own`, { to: r.data.to, subject: 'x' });
 ok(r.data.conversion.status === 'SENT', 'second conversion marked sent');
 r = await owner('POST', `/api/conversions/${conv.id}/ack`, { ack_ref: 'TSC-ACK-77' });
@@ -636,6 +637,8 @@ r = await enroll(ravi, r.data);
 ok(r.status === 200 && r.data.user.role === 'Technician', 'technician set up with 2FA');
 r = await ravi('POST', '/api/masters/oems', { code: 'HON', name: 'Honeywell' });
 ok(r.status === 403, 'technician cannot edit masters');
+r = await ravi('GET', '/api/reminders/preview');
+ok(r.status === 403, 'only an Admin can preview reminders');
 r = await ravi('GET', '/api/settings/mail-sender');
 ok(r.status === 403, 'only an Admin can see email sending settings');
 r = await ravi('POST', '/api/settings/mail-sender/test');
@@ -1006,6 +1009,64 @@ ok(r.status === 401, 'cancelled key stops working');
 if (process.env.KEEP_MIGRATION_KEY) {
   r = await owner('POST', '/api/admin/migration-key');
   writeFileSync(process.env.KEEP_MIGRATION_KEY, r.data.key);
+}
+
+// ---- Reminders on the company's own schedule, and OEM chasers ----
+console.log('Reminders and OEM chasers');
+{
+  const daysAgo = (n) => new Date(Date.now() + 5.5 * 3600e3 - n * 86400e3).toISOString().slice(0, 10);
+  r = await owner('POST', '/api/rma', { ticket: { ...base, printer_sn: 'CHASE0001', faulty_part: 'Cutter', faulty_part_sn: 'CUT-77' } });
+  const ct = r.data.ticket;
+  ok(r.status === 200, 'RMA for chaser test created', JSON.stringify(r.data).slice(0, 200));
+  r = await owner('POST', `/api/rma/${ct.id}/action`, { action: 'oem_rma', data: { oem_rma_number: 'CH-RMA-1' } });
+  r = await owner('POST', '/api/batches', { ticketIds: [ct.id], dispatch_date: daysAgo(20), courier: 'Blue Dart', docket: 'BD-CH1' });
+  ok(r.status === 200 && r.data.tickets[0].status === 'DISPATCHED_TO_OEM', 'sent to OEM 20 days ago', JSON.stringify(r.data).slice(0, 200));
+  let sg = (await owner('GET', '/api/settings')).data;
+  r = await owner('POST', '/api/settings', { ...(sg.settings || sg), staff_list_days: 3, staff_stuck_days: 5, oem_chase_rma_days: 0, oem_chase_part_days: 10 });
+  ok(r.status === 200 && String(r.data.oem_chase_part_days) === '10' && String(r.data.staff_list_days) === '3', 'reminder days saved', JSON.stringify(r.data).slice(0, 200));
+  r = await owner('POST', '/api/settings', { ...(sg.settings || sg), staff_list_days: -1, oem_chase_part_days: 500 });
+  ok(r.status === 422 && r.data.fields.staff_list_days && r.data.fields.oem_chase_part_days, 'impossible day counts refused');
+  r = await owner('GET', '/api/reminders/preview');
+  const grp = (r.data.oemGroups || []).find((g) => g.rmas.some((x) => x.id === ct.id));
+  ok(r.status === 200 && grp && grp.rmas.find((x) => x.id === ct.id).kind === 'oem_part' && grp.rmas.find((x) => x.id === ct.id).days === 20 && grp.to.includes('tsc_rma@tscprinters.com'),
+    'preview: OEM chaser for the part, to the OEM addresses', JSON.stringify(r.data.oemGroups));
+  ok(r.data.stuck.some((x) => x.id === ct.id && /At OEM, part not back \(20 days\)/.test(x.kind)), 'preview: staff told the RMA is stuck', JSON.stringify(r.data.stuck).slice(0, 300));
+  // OEM addresses per OEM win over the company ones.
+  r = await owner('POST', '/api/masters/oems', { code: 'BADM', name: 'Bad mail OEM', chase_to: 'not-an-email' });
+  ok(r.status === 422 && r.data.fields.chase_to, 'bad OEM reminder address refused');
+
+  const res = await fetch(`${BASE}/__scheduled?cron=30+3+*+*+*`);
+  if (res.status !== 200) {
+    console.log('  (skipping the scheduled send: start the server with scripts/dev-test.sh --test-scheduled)');
+  } else {
+    const { spawn } = await import('node:child_process');
+    const { readFileSync } = await import('node:fs');
+    const OUT = '/tmp/smtp-mock-chase.json';
+    const mock = spawn('node', ['scripts/smtp-mock.mjs', '2527', OUT], { stdio: 'ignore' });
+    await new Promise((x) => setTimeout(x, 600));
+    try {
+      r = await owner('PUT', '/api/settings/mail-sender', { mode: 'own', provider: 'other', host: 'localhost', port: 2527, security: 'none', username: 'service@demo.example', password: 'good-app-pass', fromName: 'Infinite Solutions', fallback: false });
+      await fetch(`${BASE}/__scheduled?cron=30+3+*+*+*`);
+      let m = [];
+      for (let i = 0; i < 40 && !m.length; i++) { await new Promise((x) => setTimeout(x, 500)); m = JSON.parse(readFileSync(OUT, 'utf8')); }
+      const ch = m.find((x) => /Subject: Reminder: 1 RMA pending/.test(x.raw));
+      ok(ch && ch.rcpt.includes('tsc_rma@tscprinters.com') && ch.rcpt.includes('boss@demo.example') && /CH-RMA-1/.test(Buffer.from((ch.raw.split('Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n')[1] || '').split('\r\n--')[0].replace(/\s/g, ''), 'base64').toString()),
+        'chaser sent to the OEM (with Always Bcc) through own mailbox, lists the OEM RMA', m.map((x) => x.raw.slice(0, 200)));
+      r = await owner('GET', `/api/rma/${ct.id}`);
+      ok(JSON.stringify(r.data).includes('OEM reminder sent'), 'RMA history shows the OEM reminder');
+      r = await owner('GET', '/api/reminders/preview');
+      ok(!(r.data.oemGroups || []).some((g) => g.rmas.some((x) => x.id === ct.id)), 'not chased again before 10 days');
+      await fetch(`${BASE}/__scheduled?cron=30+3+*+*+*`);
+      await new Promise((x) => setTimeout(x, 6000));
+      m = JSON.parse(readFileSync(OUT, 'utf8'));
+      ok(m.filter((x) => /Subject: Reminder:/.test(x.raw)).length === 1, 'second run the same day sends no second chaser');
+    } finally {
+      mock.kill();
+      await owner('DELETE', '/api/settings/mail-sender');
+    }
+  }
+  sg = (await owner('GET', '/api/settings')).data;
+  await owner('POST', '/api/settings', { ...(sg.settings || sg), staff_stuck_days: 0, oem_chase_part_days: 0 });
 }
 
 console.log('Recovery and reset');

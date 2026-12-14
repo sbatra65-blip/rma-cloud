@@ -7,7 +7,7 @@ import { companyFromToken } from './track.js';
 import { BACKUP_KEEP, backupCounts, base64, buildDataZip } from './backup.js';
 import { Offsite, istDay, offsiteConfig } from './offsite.js';
 import { GST_PCT, PERIODS, PLANS, checkPaymentSignature, checkWebhookSignature, createOrder, onlineReady, quote } from './billing.js';
-import { backupEmail, offsiteAlertEmail, paymentAlertEmail, paymentReceiptEmail, accessEmail, consoleInviteEmail, inviteEmail, inviteLink, oemEmailHtml, passwordChangedEmail, customerStatusEmail, providerDigestEmail, reminderEmail, resetEmail, sendMail, signupAlertEmail, signupEmail, htmlToText } from './mail.js';
+import { backupEmail, offsiteAlertEmail, paymentAlertEmail, paymentReceiptEmail, accessEmail, consoleInviteEmail, inviteEmail, inviteLink, oemEmailHtml, passwordChangedEmail, customerStatusEmail, providerDigestEmail, reminderEmail, oemChaseEmail, resetEmail, sendMail, signupAlertEmail, signupEmail, htmlToText } from './mail.js';
 import { smtpSend } from './smtp.js';
 import { timingSafeEqual, uuid } from './crypto.js';
 import defaultTemplate from './default-template.xlsx';
@@ -926,6 +926,9 @@ async function handle(request, env, ctx) {
   if (path === '/api/settings/zoho/connect' && method === 'POST') return respond(await ccall(env, user, 'zohoConnect', await body(request)));
   if (path === '/api/settings/zoho/test' && method === 'POST') return respond(await ccall(env, user, 'zohoTest'));
 
+  // What the next reminder run would send (staff list, stuck RMAs, OEM chasers). Nothing is sent.
+  if (path === '/api/reminders/preview' && method === 'GET') return respond(await ccall(env, user, 'reminderPreview', {}));
+
   // Reminder email now (to me), for checking email works
   if (path === '/api/reminders/test' && method === 'POST') {
     const d = await ccall(env, { ...user, role: 'System' }, 'reminderDigest');
@@ -1590,26 +1593,46 @@ function consoleUrlOf(env, appUrl) {
 
 const cpItems = (list = []) => list.map((i) => ({ ...i, ticket_no: i.invoice, serial: '', part: i.detail, href: `/care-packs/${i.id}`, age: null }));
 
-// Daily job: one digest per company to its Admins and Managers (plus any extra addresses set).
+// Daily job (9 am IST). Each company decides how often (Company settings > Reminders):
+// - staff: the "needs a next step" list every N days, plus RMAs stuck in one step for N days
+// - OEMs: one chaser per OEM listing its RMAs with no OEM RMA number / part not back after N days
+// Something is marked as sent only after its email went out, so a failed email is tried again the next day.
 async function runReminders(env, appUrl) {
   const appName = env.APP_NAME || 'TrackMyRMA';
   const companies = await dcall(env, 'reminderRecipients', {});
   const report = [];
   for (const c of companies) {
     const sys = { userId: null, name: 'System', role: 'System', companyId: c.companyId, companyName: c.name, ticketPrefix: c.ticketPrefix };
-    const d = await ccall(env, sys, 'reminderDigest');
-    const items = [...d.items, ...cpItems(d.carePack)];
-    if (!d.enabled || !items.length) continue;
-    const people = [...c.people, ...d.extraTo.map((email) => ({ email, name: '' }))];
-    const seen = new Set();
-    const sentTo = [];
-    for (const p of people) {
-      if (seen.has(p.email)) continue;
-      seen.add(p.email);
-      const r = await sendMail(env, { to: p.email, ...reminderEmail({ appName, appUrl, companyName: c.name, items, recipientName: p.name }) });
-      sentTo.push({ to: p.email, ok: r.ok, error: r.error });
+    let d;
+    try { d = await ccall(env, sys, 'reminderRun', {}); } catch (e) { console.error('reminders', c.code, e); continue; }
+    const row = { company: c.code, staff: [], oem: [] };
+    const items = [...(d.staffList ? [...d.staffList.items, ...cpItems(d.staffList.carePack)] : []), ...d.stuck];
+    if (items.length) {
+      const people = [...c.people, ...d.extraTo.map((email) => ({ email, name: '' }))];
+      const seen = new Set();
+      let anyOk = false;
+      for (const p of people) {
+        if (seen.has(p.email)) continue;
+        seen.add(p.email);
+        const r = await sendMail(env, { to: p.email, ...reminderEmail({ appName, appUrl, companyName: c.name, items, recipientName: p.name }) });
+        anyOk = anyOk || r.ok;
+        row.staff.push({ to: p.email, ok: r.ok, error: r.error });
+      }
+      if (anyOk) await ccall(env, sys, 'reminderMark', { list: !!d.staffList, ids: d.stuck.map((i) => i.id), kind: 'stuck' });
     }
-    report.push({ company: c.code, items: items.length, sentTo });
+    for (const g of d.oemGroups) {
+      if (!g.to.length) { row.oem.push({ oem: g.oemName, ok: false, error: 'No OEM email address' }); continue; }
+      const mail = oemChaseEmail({ companyName: c.name, company: g.company, oemName: g.oemName, rmas: g.rmas });
+      const r = await companyMail(env, c.companyId, { to: g.to, cc: g.cc, bcc: g.bcc, replyTo: g.replyTo, fromName: c.name, ...mail }, { companyName: c.name });
+      row.oem.push({ oem: g.oemName, to: g.to, rmas: g.rmas.length, ok: r.ok, via: r.via, error: r.error });
+      if (r.ok) {
+        for (const kind of ['oem_rma', 'oem_part']) {
+          const ids = g.rmas.filter((x) => x.kind === kind).map((x) => x.id);
+          if (ids.length) await ccall(env, sys, 'reminderMark', { ids, kind });
+        }
+      }
+    }
+    if (row.staff.length || row.oem.length) report.push(row);
   }
   // Trial / access reminders to each company's Admins.
   const { notices, payment } = await dcall(env, 'accessNotices', {});
