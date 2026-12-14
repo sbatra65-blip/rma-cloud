@@ -7,6 +7,7 @@ import { migrateV5, trackMethods } from './track.js';
 import { backupMethods } from './backup.js';
 import { draftMethods } from './drafts.js';
 import { conversionMethods } from './conversions.js';
+import { mailSenderMethods } from './mailsender.js';
 import { DurableObject } from 'cloudflare:workers';
 import { uuid } from './crypto.js';
 import { Checker, ValidationError, today, istParts, daysBetween } from './validate.js';
@@ -441,6 +442,17 @@ export class Company extends DurableObject {
     }
   }
 
+  // Worker-only calls with no user (sending email through the company's own mailbox). Never reachable from a browser.
+  async internalCall(method, args = {}) {
+    if (!['mailSenderSecret', 'mailSenderResult'].includes(method)) return { error: { status: 400, message: 'Unknown action' } };
+    try {
+      return { data: await this[method](args) };
+    } catch (e) {
+      console.error('company internal', method, e);
+      return { error: { status: 500, message: 'Something went wrong on the server.' } };
+    }
+  }
+
   // RPC entry point; returns { data } or { error } so validation details survive.
   async call(method, user, args = {}) {
     const PERMS = {
@@ -468,6 +480,7 @@ export class Company extends DurableObject {
       // manage: Admin and Manager (masters, import)
       saveMaster: 'manage', deleteMaster: 'manage', importTickets: 'manage', importCustomers: 'manage',
       // admin only
+      mailSenderGet: 'admin', mailSenderSave: 'admin', mailSenderRemove: 'admin',
       getSettings: 'read', saveSettings: 'admin', putTemplate: 'admin', deleteTemplate: 'admin', putLogo: 'admin', deleteLogo: 'admin', auditLog: 'admin',
       // system (cron)
       reminderDigest: 'system',
@@ -1193,7 +1206,7 @@ export class Company extends DurableObject {
     };
   }
 
-  recordOemEmail(user, { id, to, bcc = [] }) {
+  recordOemEmail(user, { id, to, bcc = [], via }) {
     const t = this.ticketRow(id);
     const now = Date.now();
     const set = { oem_email_sent_at: now, oem_email_sent_by: user.name, updated_at: now, updated_by: user.name };
@@ -1201,8 +1214,9 @@ export class Company extends DurableObject {
     if (!t.excel_generated_at) set.excel_generated_at = now;
     const cols = Object.keys(set);
     this.sql.exec(`UPDATE tickets SET ${cols.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...cols.map((k) => set[k]), t.id);
-    this.event(t.id, user, 'OEM email sent', `To ${to.join(', ')}${bcc.length ? ` · Bcc ${bcc.join(', ')}` : ''}${set.status ? ' · status: Awaiting OEM RMA' : ''}`);
-    this.audit(user, 'oem_email', 'ticket', t.id, { to, bcc });
+    const from = via === 'own' ? ' · from your email account' : '';
+    this.event(t.id, user, 'OEM email sent', `To ${to.join(', ')}${bcc.length ? ` · Bcc ${bcc.join(', ')}` : ''}${from}${set.status ? ' · status: Awaiting OEM RMA' : ''}`);
+    this.audit(user, 'oem_email', 'ticket', t.id, { to, bcc, via: via || 'app' });
     return { ok: true };
   }
 
@@ -1546,4 +1560,4 @@ export function parseLooseDate(v) {
   return { date, ms };
 }
 
-Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods);
+Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods);

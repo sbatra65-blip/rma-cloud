@@ -67,6 +67,7 @@ function Privacy() {
         <li><b>Cloudflare Workers AI</b>: when you use Bulk RMA from photos, the photos of a draft are shown to an AI model running on Cloudflare to find the printer's configuration printout and read its mileage, firmware and serial. Cloudflare lists this model as keeping no data after it answers. An Admin can switch this off in Company settings.</li>
         <li><b>Backblaze</b>: stores the encrypted nightly backups.</li>
         <li><b>Resend</b>: delivers the app's emails (invites, reminders, backups, customer status emails).</li>
+        <li><b>Your own email provider</b>: only if your Admin sets up "Our own email account" in Company settings. Emails to OEMs and customers are then sent through that account (for example Gmail, Zoho or Outlook) and follow that provider's terms. Its app password is stored encrypted.</li>
         <li><b>Razorpay</b>: takes online payments.</li>
         <li><b>Zoho Books</b>: only if your Admin connects it.</li>
       </ul>

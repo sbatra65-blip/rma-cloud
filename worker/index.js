@@ -7,7 +7,8 @@ import { companyFromToken } from './track.js';
 import { BACKUP_KEEP, backupCounts, base64, buildDataZip } from './backup.js';
 import { Offsite, istDay, offsiteConfig } from './offsite.js';
 import { GST_PCT, PERIODS, PLANS, checkPaymentSignature, checkWebhookSignature, createOrder, onlineReady, quote } from './billing.js';
-import { backupEmail, offsiteAlertEmail, paymentAlertEmail, paymentReceiptEmail, accessEmail, consoleInviteEmail, inviteEmail, inviteLink, oemEmailHtml, passwordChangedEmail, customerStatusEmail, providerDigestEmail, reminderEmail, resetEmail, sendMail, signupAlertEmail, signupEmail } from './mail.js';
+import { backupEmail, offsiteAlertEmail, paymentAlertEmail, paymentReceiptEmail, accessEmail, consoleInviteEmail, inviteEmail, inviteLink, oemEmailHtml, passwordChangedEmail, customerStatusEmail, providerDigestEmail, reminderEmail, resetEmail, sendMail, signupAlertEmail, signupEmail, htmlToText } from './mail.js';
+import { smtpSend } from './smtp.js';
 import { timingSafeEqual, uuid } from './crypto.js';
 import defaultTemplate from './default-template.xlsx';
 
@@ -124,6 +125,30 @@ async function ccall(env, user, method, args) {
   const r = await company(env, user.companyId).call(method, user, args);
   if (r.error) raise(r);
   return r.data;
+}
+
+// Emails to OEMs and customers on behalf of a company: through the company's own mailbox when it has set one up
+// (Company settings > Email sending), otherwise through TrackMyRMA's sender. If the own mailbox fails and the company
+// allows it, the email still goes out through TrackMyRMA's sender. Returns { ok, error, via: 'own' | 'app', warning }.
+const htmlEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function companyMail(env, companyId, msg, { companyName } = {}) {
+  let cfg = { mode: 'app' };
+  try { cfg = (await company(env, companyId).internalCall('mailSenderSecret', {})).data || cfg; } catch (e) { console.error('mail cfg', e); }
+  const record = (r) => company(env, companyId).internalCall('mailSenderResult', r).catch(() => {});
+  const toText = [...(msg.to ? [].concat(msg.to) : []), ...(msg.cc || [])].join(', ');
+  if (cfg.mode === 'own') {
+    const r = await smtpSend(cfg, {
+      to: [].concat(msg.to || []), cc: msg.cc || [], bcc: msg.bcc || [], replyTo: msg.replyTo && msg.replyTo !== cfg.fromEmail ? msg.replyTo : null,
+      subject: msg.subject, html: msg.html, text: msg.text || htmlToText(msg.html), attachments: msg.attachments || [],
+    });
+    if (r.ok) { await record({ ok: true, via: 'own', to: toText }); return { ...r, via: 'own' }; }
+    if (!cfg.fallback) { await record({ ok: false, error: r.error, via: 'own', to: toText }); return { ...r, via: 'own' }; }
+    const f = await sendMail(env, { ...msg, fromName: msg.fromName || cfg.fromName || companyName });
+    await record({ ok: f.ok, error: `Your email account failed (${r.error}). ${f.ok ? 'Sent through TrackMyRMA instead.' : `TrackMyRMA's sender also failed: ${f.error}`}`, via: 'app', to: toText });
+    return { ...f, via: 'app', warning: f.ok ? `Sent through TrackMyRMA because your email account failed: ${r.error}` : undefined };
+  }
+  const f = await sendMail(env, msg);
+  return { ...f, via: 'app' };
 }
 
 const companyCode = (v) => String(v || '').trim().toUpperCase();
@@ -269,7 +294,7 @@ async function handle(request, env, ctx) {
       if (!d) continue;
       if (d.to) {
         const app = await appOrigin(env, url);
-        ctx.waitUntil(sendMail(env, { to: d.to, ...customerStatusEmail({ appUrl: app, centre: d.centre, view: d.view, token: d.token, contact: d.contact, kind: 'link' }) }));
+        ctx.waitUntil(companyMail(env, co.id, { to: d.to, ...customerStatusEmail({ appUrl: app, centre: d.centre, view: d.view, token: d.token, contact: d.contact, kind: 'link' }) }, { companyName: co.name }));
       }
       break;
     }
@@ -519,9 +544,9 @@ async function handle(request, env, ctx) {
   if (m && method === 'POST') {
     const b = await body(request);
     const d = await ccall(env, user, 'trackLinkMail', { id: m[1], to: b.to });
-    const sent = await sendMail(env, { to: d.to, ...customerStatusEmail({ appUrl: await appOrigin(env, url), centre: d.centre, view: d.view, token: d.token, contact: d.contact, kind: 'link' }) });
+    const sent = await companyMail(env, user.companyId, { to: d.to, ...customerStatusEmail({ appUrl: await appOrigin(env, url), centre: d.centre, view: d.view, token: d.token, contact: d.contact, kind: 'link' }) }, { companyName: user.companyName });
     if (!sent.ok) return respond({ error: `Could not send: ${sent.error}` }, 502);
-    return respond({ ok: true, to: d.to });
+    return respond({ ok: true, to: d.to, via: sent.via, warning: sent.warning });
   }
   m = path.match(/^\/api\/rma\/(\d{1,12})\/excel$/);
   if (m && method === 'POST') return respond(await ccall(env, user, 'markExcel', { id: m[1] }));
@@ -542,13 +567,13 @@ async function handle(request, env, ctx) {
     if (typeof b.excelBase64 !== 'string' || b.excelBase64.length < 100) throw new ValidationError({ _: 'The OEM Excel file is missing. Generate it first.' });
     // The company's "always Bcc" addresses (Company settings) are added here, so every OEM email carries them.
     const bcc = ctxData.bcc.filter((e) => ![...to, ...cc].some((x) => x.toLowerCase() === e.toLowerCase()));
-    const sent = await sendMail(env, {
+    const sent = await companyMail(env, user.companyId, {
       to, cc, bcc, replyTo: ctxData.replyTo, subject: v.subject, text: v.body, html: oemEmailHtml(v.body),
       attachments: [{ filename: ctxData.fileName, content: b.excelBase64 }],
     });
     if (!sent.ok) return respond({ error: sent.error }, 502);
-    await ccall(env, user, 'recordOemEmail', { id: m[1], to: [...to, ...cc], bcc });
-    return respond({ ok: true, to, cc, bcc });
+    await ccall(env, user, 'recordOemEmail', { id: m[1], to: [...to, ...cc], bcc, via: sent.via });
+    return respond({ ok: true, to, cc, bcc, via: sent.via, warning: sent.warning });
   }
 
   m = path.match(/^\/api\/rma\/(\d{1,12})\/challan$/);
@@ -666,6 +691,24 @@ async function handle(request, env, ctx) {
     dropR2(r.r2Photos);
     return respond({ deleted: r.deleted });
   }
+  // Email sending: TrackMyRMA's sender or the company's own mailbox (Admin only).
+  if (path === '/api/settings/mail-sender' && method === 'GET') return respond(await ccall(env, user, 'mailSenderGet', {}));
+  if (path === '/api/settings/mail-sender' && method === 'PUT') return respond(await ccall(env, user, 'mailSenderSave', await body(request)));
+  if (path === '/api/settings/mail-sender' && method === 'DELETE') return respond(await ccall(env, user, 'mailSenderRemove', {}));
+  if (path === '/api/settings/mail-sender/test' && method === 'POST') {
+    await ccall(env, user, 'mailSenderGet', {}); // Admin check
+    const cfg = (await company(env, user.companyId).internalCall('mailSenderSecret', {})).data || {};
+    if (cfg.mode !== 'own') return respond({ error: cfg.problem || 'Choose "Our own email account", save it, then send a test.' }, 422);
+    const appName = env.APP_NAME || 'TrackMyRMA';
+    const r = await smtpSend(cfg, {
+      to: [user.email], subject: `${appName}: test email from your own email account`,
+      text: `This test was sent by ${appName} through ${cfg.fromEmail} (${cfg.host}).\n\nIt works: emails to OEMs and customers will now go out from this address and show in its Sent folder.`,
+      html: `<p>This test was sent by ${appName} through <b>${htmlEsc(cfg.fromEmail)}</b> (${htmlEsc(cfg.host)}).</p><p>It works: emails to OEMs and customers will now go out from this address and show in its Sent folder.</p>`,
+    });
+    await company(env, user.companyId).internalCall('mailSenderResult', { test: true, ok: r.ok, error: r.error, via: 'own', to: user.email });
+    if (!r.ok) return respond({ error: r.error }, 502);
+    return respond({ ok: true, to: user.email, settings: await ccall(env, user, 'mailSenderGet', {}) });
+  }
   if (path === '/api/settings/bulk-photos' && method === 'POST') return respond(await ccall(env, user, 'bulkPhotosSet', await body(request)));
   if (path === '/api/settings/config-read' && method === 'POST') return respond(await ccall(env, user, 'configReadSet', await body(request)));
   m = path.match(/^\/api\/drafts\/(\d{1,12})$/);
@@ -772,6 +815,7 @@ async function handle(request, env, ctx) {
       const to = splitEmails(b.to || '');
       const cc = splitEmails(b.cc || '');
       const bad = [...to, ...cc].find((e) => !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(e));
+      let sentInfo = null;
       if (m[2] === 'send') {
         if (!to.length) throw new ValidationError({ to: 'Enter at least one recipient' });
         if (bad) throw new ValidationError({ to: `Not a valid email: ${bad}` });
@@ -779,10 +823,12 @@ async function handle(request, env, ctx) {
         const defs = await ccall(env, user, 'convEmailDefaults', { id: m[1] });
         const attachments = typeof b.excelBase64 === 'string' && b.excelBase64.length > 100 ? [{ filename: `${built.conv_no}.xlsx`, content: b.excelBase64 }] : undefined;
         const bcc = (defs.bcc || []).filter((e) => ![...to, ...cc].some((x) => x.toLowerCase() === e.toLowerCase()));
-        const sent = await sendMail(env, { to, cc, bcc, replyTo: defs.replyTo || user.email, subject, html: built.html, text: built.text, attachments, fromName: user.companyName });
+        const sent = await companyMail(env, user.companyId, { to, cc, bcc, replyTo: defs.replyTo || user.email, subject, html: built.html, text: built.text, attachments, fromName: user.companyName }, { companyName: user.companyName });
         if (!sent.ok) return respond({ error: sent.error }, 502);
+        sentInfo = sent;
       }
-      return respond(await ccall(env, user, 'convEmailRecord', { id: m[1], to: to.join(', '), cc: cc.join(', '), subject, how: m[2] === 'own' ? 'own' : 'app', closing: b.closing }));
+      const rec = await ccall(env, user, 'convEmailRecord', { id: m[1], to: to.join(', '), cc: cc.join(', '), subject, how: m[2] === 'own' ? 'own' : 'app', closing: b.closing });
+      return respond(sentInfo ? { ...rec, via: sentInfo.via, warning: sentInfo.warning } : rec);
     }
     return err(404, 'Not found');
   }
@@ -1239,7 +1285,7 @@ async function flushCustomerNotices(env, user, url) {
     const app = await appOrigin(env, url);
     const results = [];
     for (const n of r.items) {
-      const s = await sendMail(env, { to: n.to, ...customerStatusEmail({ appUrl: app, centre: r.centre, view: n.view, token: n.token, contact: n.contact }) });
+      const s = await companyMail(env, user.companyId, { to: n.to, ...customerStatusEmail({ appUrl: app, centre: r.centre, view: n.view, token: n.token, contact: n.contact }) }, { companyName: user.companyName });
       results.push({ noticeId: n.noticeId, to: n.to, ok: s.ok, error: s.error });
     }
     await ccall(env, user, 'customerNoticeResults', { results });

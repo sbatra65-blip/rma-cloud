@@ -406,7 +406,7 @@ function EmailPanel({ conv, onChanged }) {
       const excelBase64 = excel && built ? await toB64(new Blob([await excelFile()])) : undefined;
       const r = await post(`/api/conversions/${conv.id}/email/send`, { ...f, excelBase64 });
       onChanged(r);
-      toast(`Email sent to ${f.to}${f.cc ? ` (cc ${f.cc})` : ''}`);
+      toast(`Email sent to ${f.to}${f.cc ? ` (cc ${f.cc})` : ''}${r.via === 'own' ? ' from your email account' : ''}${r.warning ? `. Note: ${r.warning}` : ''}`);
     } catch (e) { setErrors({ form: e.message, ...(e.fields || {}) }); } finally { setBusy(''); }
   }
   // For your own mailbox: an .eml file opens as a ready-to-send message in Outlook / Apple Mail (table included).

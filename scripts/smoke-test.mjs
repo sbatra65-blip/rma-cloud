@@ -390,6 +390,51 @@ r = await owner('POST', '/api/conversions', { ...convBody, printers: [{ ...convB
 const conv2 = r.data.conversion;
 r = await owner('GET', `/api/conversions/${conv2.id}/email`);
 ok(r.data.to === 'oem@tsc.example, service@partner.example' && r.data.cc === 'boss@demo.example' && r.data.closing === 'Regards\nOwner', 'next email: recipients and signature from the last one');
+// ---- Email sending through the company's own mailbox (stand-in SMTP server on localhost) ----
+{
+  const { spawn } = await import('node:child_process');
+  const { readFileSync } = await import('node:fs');
+  const MOCK_OUT = '/tmp/smtp-mock-smoke.json';
+  const mock = spawn('node', ['scripts/smtp-mock.mjs', '2526', MOCK_OUT], { stdio: 'ignore' });
+  await new Promise((res) => setTimeout(res, 600));
+  const mails = () => JSON.parse(readFileSync(MOCK_OUT, 'utf8'));
+  try {
+    r = await owner('GET', '/api/settings/mail-sender');
+    ok(r.status === 200 && r.data.mode === 'app' && r.data.hasPassword === false, 'email sending starts as TrackMyRMA');
+    r = await owner('PUT', '/api/settings/mail-sender', { mode: 'own', host: 'not a host', port: 25, security: 'ssl', username: '', password: '' });
+    ok(r.status === 422 && r.data.fields.host && r.data.fields.port && r.data.fields.username && r.data.fields.password, 'bad server, port 25, missing login refused', JSON.stringify(r.data.fields));
+    r = await owner('PUT', '/api/settings/mail-sender', { mode: 'own', provider: 'other', host: '10.0.0.5', port: 465, security: 'ssl', username: 'a@b.example', password: 'x' });
+    ok(r.status === 422 && r.data.fields.host, 'IP address as server refused');
+    r = await owner('PUT', '/api/settings/mail-sender', { mode: 'own', provider: 'other', host: 'localhost', port: 2526, security: 'none', username: 'service@demo.example', password: 'wrong-pass', fromName: 'Sharma Printer Care', fallback: false });
+    ok(r.status === 200 && r.data.mode === 'own' && r.data.hasPassword === true && !JSON.stringify(r.data).includes('wrong-pass'), 'own mailbox saved; password never sent back', JSON.stringify(r.data));
+    r = await owner('POST', '/api/settings/mail-sender/test');
+    ok(r.status === 502 && /did not accept the login/.test(r.data.error), 'wrong app password: clear message', JSON.stringify(r.data));
+    r = await owner('GET', '/api/settings/mail-sender');
+    ok(r.data.lastTest && r.data.lastTest.ok === false, 'failed test remembered');
+    r = await owner('PUT', '/api/settings/mail-sender', { mode: 'own', provider: 'other', host: 'localhost', port: 2526, security: 'none', username: 'service@demo.example', password: 'good-app-pass', fromName: 'Sharma Printer Care', fallback: false });
+    r = await owner('POST', '/api/settings/mail-sender/test');
+    let m = mails();
+    ok(r.status === 200 && m.length === 1 && m[0].from === 'service@demo.example' && /Subject: TrackMyRMA: test email/.test(m[0].raw), 'test email delivered through own mailbox', JSON.stringify(r.data));
+    r = await owner('POST', `/api/conversions/${conv.id}/email/send`, { to: 'oem@tsc.example', cc: 'boss@demo.example', subject: 'Conversion test ₹ हिंदी', intro: 'Sir,', closing: 'Regards', excelBase64: Buffer.from('PK fake excel '.repeat(20)).toString('base64') });
+    m = mails();
+    const last = m[m.length - 1];
+    ok(r.status === 200 && m.length === 2 && last.rcpt.includes('oem@tsc.example') && last.rcpt.includes('boss@demo.example'), 'conversion email sent through own mailbox', JSON.stringify(r.data));
+    ok(/From: "Sharma Printer Care" <service@demo.example>/.test(last.raw) && /Subject: =\?UTF-8\?B\?/.test(last.raw) && /filename="CNV/.test(last.raw) && !/^Bcc:/m.test(last.raw), 'headers: company name, encoded subject, Excel attached, no Bcc header');
+    r = await owner('GET', '/api/settings/mail-sender');
+    ok(r.data.lastSend?.ok === true && r.data.lastSend.via === 'own', 'last email recorded as sent from own mailbox');
+    r = await owner('PUT', '/api/settings/mail-sender', { mode: 'own', provider: 'other', host: 'localhost', port: 2526, security: 'none', username: 'service@demo.example', password: 'expired', fromName: 'Sharma Printer Care', fallback: true });
+    r = await owner('POST', `/api/conversions/${conv.id}/email/send`, { to: 'oem@tsc.example', subject: 'Fallback test', intro: 'Sir,', closing: 'Regards' });
+    ok(r.status === 502 && /RESEND_API_KEY/.test(r.data.error) && mails().length === 2, 'own mailbox fails: falls back to TrackMyRMA sender (no key locally)', JSON.stringify(r.data));
+    r = await owner('GET', '/api/settings/mail-sender');
+    ok(/Your email account failed/.test(r.data.lastSend?.error || ''), 'fallback noted for the admin', r.data.lastSend);
+    r = await owner('PUT', '/api/settings/mail-sender', { mode: 'app' });
+    ok(r.data.mode === 'app' && r.data.hasPassword === true, 'switch back to TrackMyRMA keeps the saved login');
+    r = await owner('DELETE', '/api/settings/mail-sender');
+    ok(r.data.mode === 'app' && r.data.hasPassword === false, 'saved login removed');
+  } finally {
+    mock.kill();
+  }
+}
 r = await owner('POST', `/api/conversions/${conv2.id}/email/own`, { to: r.data.to, subject: 'x' });
 ok(r.data.conversion.status === 'SENT', 'second conversion marked sent');
 r = await owner('POST', `/api/conversions/${conv.id}/ack`, { ack_ref: 'TSC-ACK-77' });
@@ -591,6 +636,10 @@ r = await enroll(ravi, r.data);
 ok(r.status === 200 && r.data.user.role === 'Technician', 'technician set up with 2FA');
 r = await ravi('POST', '/api/masters/oems', { code: 'HON', name: 'Honeywell' });
 ok(r.status === 403, 'technician cannot edit masters');
+r = await ravi('GET', '/api/settings/mail-sender');
+ok(r.status === 403, 'only an Admin can see email sending settings');
+r = await ravi('POST', '/api/settings/mail-sender/test');
+ok(r.status === 403, 'only an Admin can send a test through the company mailbox');
 r = await ravi('GET', '/api/backup');
 ok(r.status === 403, 'only an Admin can see backups');
 r = await ravi('GET', '/api/backup/data');

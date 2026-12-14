@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, del, downloadBlob, get, post } from '../api.js';
-import { CompanyLogo, Field, Icon, copyText, fmtMs, shrinkImage, todayISO, useToast } from '../ui.jsx';
+import { CompanyLogo, Field, Icon, copyText, fmtMs, shrinkImage, todayISO, useLoad, useToast } from '../ui.jsx';
 import { buildBackupZip } from '../backupZip.js';
 
 const TOKENS = ['INTERNAL_TICKET', 'CUSTOMER', 'PRINTER_MODEL', 'PRINTER_SERIAL', 'FAULTY_PART', 'FAULTY_PART_SERIAL', 'PART_CODE', 'FAULT_DESCRIPTION',
@@ -169,6 +169,7 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
 
       <div className="savebar"><button className="btn primary" disabled={busy === 'save'}>{busy === 'save' ? 'Saving…' : 'Save settings'}</button></div>
     </form>
+    {user.role === 'Admin' && <MailSenderPanel user={user} />}
     <BulkPhotosPanel boot={boot} reloadBoot={reloadBoot} />
     <PrivacyPanel />
     {user.company.modules?.includes('carepack') && <CarePackSettings s0={s0} reloadBoot={reloadBoot} />}
@@ -516,6 +517,126 @@ function BulkPhotosPanel({ boot, reloadBoot }) {
         <p className="muted small">Uses an AI model on Cloudflare Workers AI. The values are only suggestions: the operator checks them before accepting the draft.</p>
         <p className="muted small">For everyone except Viewers. To switch it off for one person, untick "Bulk RMA from photos" for them in Users &amp; security. Switching it off here hides it for the whole company; drafts already made are kept and come back when you switch it on again. RMAs already accepted are normal RMAs and are not affected.</p>
       </div>
+    </section>
+  );
+}
+
+// ---------- Email sending: TrackMyRMA's sender or the company's own mailbox ----------
+// Server details for common providers. People only fill in their email address and app password.
+const MAIL_PROVIDERS = [
+  { id: 'gmail', label: 'Gmail / Google Workspace', host: 'smtp.gmail.com', port: 465, security: 'ssl',
+    help: 'Turn on 2-Step Verification in your Google Account, then create an app password at myaccount.google.com/apppasswords and paste it here. Your normal Gmail password will not work.' },
+  { id: 'zoho_in', label: 'Zoho Mail India - your own domain', host: 'smtppro.zoho.in', port: 465, security: 'ssl',
+    help: 'If two-factor login is on, create an application-specific password at accounts.zoho.in > Security > App Passwords and paste it here.' },
+  { id: 'zoho_in_free', label: 'Zoho Mail India - @zohomail.in address', host: 'smtp.zoho.in', port: 465, security: 'ssl',
+    help: 'If two-factor login is on, create an application-specific password at accounts.zoho.in > Security > App Passwords.' },
+  { id: 'zoho_com', label: 'Zoho Mail outside India - your own domain', host: 'smtppro.zoho.com', port: 465, security: 'ssl',
+    help: 'If two-factor login is on, create an application-specific password at accounts.zoho.com > Security > App Passwords.' },
+  { id: 'outlook', label: 'Microsoft 365 / Outlook (work)', host: 'smtp.office365.com', port: 587, security: 'starttls',
+    help: 'Your Microsoft 365 admin must allow "Authenticated SMTP" for this mailbox. Microsoft is switching this off by default from the end of December 2026, so it may stop working; your admin can turn it back on.' },
+  { id: 'yahoo', label: 'Yahoo Mail', host: 'smtp.mail.yahoo.com', port: 465, security: 'ssl',
+    help: 'Create an app password in Yahoo Account Security and paste it here.' },
+  { id: 'godaddy', label: 'GoDaddy email', host: 'smtpout.secureserver.net', port: 465, security: 'ssl', help: 'Use your GoDaddy email address and its password.' },
+  { id: 'hostinger', label: 'Hostinger email', host: 'smtp.hostinger.com', port: 465, security: 'ssl', help: 'Use your Hostinger email address and its password.' },
+  { id: 'other', label: 'Other provider', host: '', port: 465, security: 'ssl', help: 'Ask your email provider for the "outgoing (SMTP) server", port and login. Port 465 uses SSL, port 587 uses STARTTLS.' },
+];
+
+function MailSenderPanel({ user }) {
+  const toast = useToast();
+  const [data, reload, error] = useLoad(() => get('/api/settings/mail-sender'));
+  const [f, setF] = useState(null);
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState('');
+  useEffect(() => {
+    if (data && !f) setF({ ...data, provider: data.provider || 'gmail', password: '', fromName: data.fromName || user.company?.name || '' });
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (error && !data) return null;
+  if (!data || !f) return null;
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const prov = MAIL_PROVIDERS.find((p) => p.id === f.provider) || MAIL_PROVIDERS[MAIL_PROVIDERS.length - 1];
+  const pickProvider = (e) => {
+    const p = MAIL_PROVIDERS.find((x) => x.id === e.target.value);
+    setF({ ...f, provider: p.id, host: p.host || (p.id === 'other' ? f.host : ''), port: p.port, security: p.security });
+  };
+  const own = f.mode === 'own';
+  async function save(mode) {
+    setBusy('save'); setErrors({});
+    try {
+      const body = mode === 'app' ? { mode: 'app' } : { ...f, mode: 'own', port: Number(f.port), fromEmail: f.fromEmail || f.username };
+      const r = await api('PUT', '/api/settings/mail-sender', body);
+      setF({ ...f, ...r, password: '' });
+      await reload();
+      toast(mode === 'app' ? 'Emails will go out through TrackMyRMA' : 'Saved. Send a test to check it works.');
+      return true;
+    } catch (e) {
+      if (e.fields) setErrors(e.fields);
+      toast(e.message, true);
+      return false;
+    } finally { setBusy(''); }
+  }
+  async function test() {
+    if (f.password || data.mode !== 'own') { if (!(await save('own'))) return; }
+    setBusy('test');
+    try {
+      const r = await post('/api/settings/mail-sender/test');
+      toast(`Test email sent to ${r.to}. Check that inbox.`);
+    } catch (e) { toast(e.message, true); } finally { setBusy(''); await reload(); }
+  }
+  async function remove() {
+    if (!confirm('Remove the saved email login? Emails will go out through TrackMyRMA again.')) return;
+    setBusy('remove');
+    try { const r = await del('/api/settings/mail-sender'); setF({ ...r, provider: 'gmail', password: '', fromName: user.company?.name || '' }); await reload(); toast('Email login removed'); }
+    catch (e) { toast(e.message, true); } finally { setBusy(''); }
+  }
+  const line = (r, what) => r && (
+    <p className={`small ${r.ok ? 'ok-text' : 'err-text'}`} style={{ margin: 0 }}>
+      {what} {fmtMs(r.at)}: {r.ok ? `worked${r.via === 'own' ? ' (your email account)' : ''}` : r.error}
+    </p>
+  );
+  return (
+    <section className="panel" id="email-sending" style={{ marginTop: 16 }}>
+      <h2>Email sending</h2>
+      <p className="muted small">How emails to OEMs and customers go out (OEM emails, conversion emails and customer status emails). Login and password-reset emails always come from TrackMyRMA.</p>
+      <div className="stack" role="radiogroup" aria-label="Send emails with">
+        <label className="check"><input type="radio" name="mailmode" checked={!own} onChange={() => setF({ ...f, mode: 'app' })} />
+          <span><b>TrackMyRMA</b> - emails show "{user.company?.name || 'Your company'} via TrackMyRMA", replies come to your company email</span></label>
+        <label className="check"><input type="radio" name="mailmode" checked={own} onChange={() => setF({ ...f, mode: 'own' })} />
+          <span><b>Our own email account</b> - Gmail, Zoho, Outlook or any provider. Emails come from your address and show in its Sent folder</span></label>
+      </div>
+      {own && (
+        <form className="fields" style={{ marginTop: 12 }} onSubmit={(e) => { e.preventDefault(); save('own'); }}>
+          <Field label="Email provider" className="wide"><select value={f.provider} onChange={pickProvider}>{MAIL_PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></Field>
+          <p className="wide muted small" style={{ margin: 0 }}>{prov.help}</p>
+          <Field label="Email address (login)" required error={errors.username}><input type="email" value={f.username} onChange={set('username')} autoComplete="off" placeholder="you@yourcompany.com" /></Field>
+          <Field label="App password" required={!data.hasPassword} error={errors.password} hint={data.hasPassword ? 'Saved (encrypted). Leave blank to keep it.' : 'Stored encrypted. Never shown again.'}>
+            <input type="password" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder={data.hasPassword ? '•••••••• saved' : ''} />
+          </Field>
+          <Field label="Name shown to recipients" error={errors.fromName}><input type="text" value={f.fromName} onChange={set('fromName')} maxLength={80} /></Field>
+          <Field label="Send from address" error={errors.fromEmail} hint="Usually the same as the login. Use another only if it is set up as an alias in your account."><input type="email" value={f.fromEmail} onChange={set('fromEmail')} placeholder={f.username || 'same as login'} /></Field>
+          <details className="wide"><summary className="small">Server settings</summary>
+            <div className="fields" style={{ marginTop: 8 }}>
+              <Field label="Outgoing (SMTP) server" error={errors.host}><input type="text" value={f.host} onChange={(e) => setF({ ...f, host: e.target.value, provider: 'other' })} placeholder="smtp.example.com" /></Field>
+              <Field label="Port" error={errors.port}><select value={f.port} onChange={(e) => setF({ ...f, port: Number(e.target.value), security: Number(e.target.value) === 465 ? 'ssl' : 'starttls' })}>{[465, 587, 2525].map((p) => <option key={p} value={p}>{p}</option>)}</select></Field>
+              <Field label="Security" error={errors.security}><select value={f.security} onChange={set('security')}><option value="ssl">SSL / TLS</option><option value="starttls">STARTTLS</option></select></Field>
+            </div>
+          </details>
+          <label className="check wide"><input type="checkbox" checked={f.fallback} onChange={set('fallback')} />
+            If our email account fails (wrong password, daily limit reached), send through TrackMyRMA instead so nothing gets stuck</label>
+          <div className="wide row" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <button className="btn primary" disabled={!!busy}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
+            <button type="button" className="btn ghost" disabled={!!busy} onClick={test}><Icon name="mail" size={16} /> {busy === 'test' ? 'Sending test…' : `Send a test to ${user.email}`}</button>
+            {data.hasPassword && <button type="button" className="btn danger small" disabled={!!busy} onClick={remove}>Remove saved login</button>}
+          </div>
+          <div className="wide stack" style={{ gap: 4 }}>
+            {line(data.lastTest, 'Last test')}
+            {line(data.lastSend, 'Last email')}
+          </div>
+        </form>
+      )}
+      {!own && data.mode === 'own' && (
+        <div className="row" style={{ marginTop: 12 }}><button type="button" className="btn primary" disabled={!!busy} onClick={() => save('app')}>{busy === 'save' ? 'Saving…' : 'Switch to TrackMyRMA'}</button>
+          <span className="muted small">Your saved login is kept, so you can switch back any time.</span></div>
+      )}
     </section>
   );
 }

@@ -1023,3 +1023,7 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 .mailrow:last-child { border-bottom: 0; }
 .mailrow .small.muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 560px) { .mailrow { grid-template-columns: minmax(0, 1fr) auto; } .mailrow .small.muted { grid-column: 1 / -1; grid-row: 2; white-space: normal; } }
+
+/* Email sending status lines */
+.ok-text { color: var(--ok, #2e7d32); }
+.err-text { color: var(--danger, #b42318); }

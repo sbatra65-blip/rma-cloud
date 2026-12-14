@@ -431,7 +431,7 @@ function EmailDialog({ ticket, inbound, onClose, after }) {
       const { blob } = await buildOemExcel(ticket.id, inbound);
       const r = await post(`/api/rma/${ticket.id}/email`, { ...f, excelBase64: await blobToBase64(blob) });
       onClose();
-      await after(`Emailed ${r.to.join(', ')}${r.cc.length ? ` (cc ${r.cc.join(', ')})` : ''}`);
+      await after(`Emailed ${r.to.join(', ')}${r.cc.length ? ` (cc ${r.cc.join(', ')})` : ''}${r.via === 'own' ? ' from your email account' : ''}${r.warning ? `. Note: ${r.warning}` : ''}`);
     } catch (err) {
       setErrors({ form: err.message, ...(err.fields || {}) });
     } finally {
