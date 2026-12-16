@@ -480,7 +480,7 @@ export class Company extends DurableObject {
       draftUpdate: 'edit', draftDelete: 'edit', draftCount: 'read', bulkPhotosSet: 'admin',
       draftConfigPhotos: 'edit', draftConfigSave: 'edit', configReadSet: 'admin',
       // printer conversions / upgrades
-      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convVendorAdd: 'edit',
+      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convZohoItems: 'edit', convZohoSerials: 'edit', convVendorAdd: 'edit',
       convEmailDefaults: 'edit', convEmailBuild: 'edit', convEmailRecord: 'edit', convAck: 'edit', convDelete: 'manage',
       // manage: Admin and Manager (masters, import)
       saveMaster: 'manage', deleteMaster: 'manage', importTickets: 'manage', importCustomers: 'manage',

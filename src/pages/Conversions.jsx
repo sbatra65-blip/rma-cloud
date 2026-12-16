@@ -14,8 +14,12 @@ const ACTIONS = [['REPLACED', 'Replaced'], ['ADDED', 'Added'], ['REMOVED', 'Remo
 const STATUS = { DONE: ['Done — email not sent', 'warn'], SENT: ['Email sent', 'ok'], CLOSED: ['Closed', ''] };
 let seq = 0;
 const key = () => `k${++seq}`;
-const newPart = (x = {}) => ({ key: key(), action: 'REPLACED', part: 'Print head', old_sn: '', old_spec: '', new_sn: '', new_spec: '', source_vendor_id: '', ...x });
-const newPrinter = (x = {}) => ({ key: key(), printer_sn: '', model_from: '', model_to: '', model_to_id: '', customer_name: '', vendor_id: '', purchase_invoice_no: '', purchase_invoice_date: '', parts: [], ...x });
+const noItem = { id: '', sku: '', name: '' };
+const newPart = (x = {}) => ({ key: key(), action: 'REPLACED', part: 'Print head', old_sn: '', old_spec: '', new_sn: '', new_spec: '', source_vendor_id: '', old_item: noItem, new_item: noItem, ...x });
+const newPrinter = (x = {}) => ({ key: key(), printer_sn: '', model_from: '', model_to: '', model_to_id: '', customer_name: '', vendor_id: '', purchase_invoice_no: '', purchase_invoice_date: '', from_item: noItem, to_item: noItem, parts: [], ...x });
+const itemOf = (id, sku, name) => (id ? { id, sku: sku || '', name: name || '' } : noItem);
+// Short model name from a Zoho item name, e.g. "Printronix Barcode Printer T6204e PART # T6E2X4-F100-00" → "T6204e".
+const shortModel = (name) => (String(name || '').match(/\b(?:[A-Z]{1,3}\d{3,4}[A-Z]{0,2}e?)\b/) || [''])[0] || String(name || '').slice(0, 60);
 const toB64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
 
 function Pill({ s }) {
@@ -87,7 +91,9 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
       setPrinters(c.printers.map((p) => newPrinter({
         printer_sn: p.printer_sn, model_from: p.model_from || '', model_to: p.model_to || '', model_to_id: p.model_to_id || '', customer_name: p.customer_name || '',
         vendor_id: p.vendor_id || '', purchase_invoice_no: p.purchase_invoice_no || '', purchase_invoice_date: p.purchase_invoice_date || '',
-        parts: p.parts.map((x) => newPart({ action: x.action, part: x.part, old_sn: x.old_sn || '', old_spec: x.old_spec || '', new_sn: x.new_sn || '', new_spec: x.new_spec || '', source_vendor_id: x.source_vendor_id || '' })),
+        from_item: itemOf(p.from_item_id, p.from_item_sku, p.from_item_name), to_item: itemOf(p.to_item_id, p.to_item_sku, p.to_item_name),
+        parts: p.parts.map((x) => newPart({ action: x.action, part: x.part, old_sn: x.old_sn || '', old_spec: x.old_spec || '', new_sn: x.new_sn || '', new_spec: x.new_spec || '', source_vendor_id: x.source_vendor_id || '',
+          old_item: itemOf(x.old_item_id, x.old_item_sku, x.old_item_name), new_item: itemOf(x.new_item_id, x.new_item_sku, x.new_item_name) })),
       })));
       setLoaded(true);
     }).catch((e) => toast(e.message, true));
@@ -130,8 +136,8 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
     // A new printer copies the models, supplier, invoice and part pattern of the one above (serials left empty).
     setPrinters((ps) => [...ps, newPrinter(last ? {
       model_from: last.model_from, model_to: last.model_to, model_to_id: last.model_to_id, vendor_id: last.vendor_id,
-      purchase_invoice_no: last.purchase_invoice_no, purchase_invoice_date: last.purchase_invoice_date,
-      parts: last.parts.map((x) => newPart({ action: x.action, part: x.part, old_spec: x.old_spec, new_spec: x.new_spec, source_vendor_id: x.source_vendor_id })),
+      purchase_invoice_no: last.purchase_invoice_no, purchase_invoice_date: last.purchase_invoice_date, from_item: last.from_item, to_item: last.to_item,
+      parts: last.parts.map((x) => newPart({ action: x.action, part: x.part, old_spec: x.old_spec, new_spec: x.new_spec, source_vendor_id: x.source_vendor_id, old_item: x.old_item, new_item: x.new_item })),
     } : {})]);
   }
   function quick(p, kind) {
@@ -203,12 +209,23 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
               {printers.length > 1 && <button type="button" className="iconbtn" aria-label={`Remove printer ${i + 1}`} title="Remove this printer" onClick={() => setPrinters((ps) => ps.filter((x) => x.key !== p.key))}><Icon name="x" size={18} /></button>}
             </div>
             <div className="fields">
-              <Field label="Printer serial" required error={errors[`p${i}.printer_sn`]}>
-                <input type="text" className="upper mono" value={p.printer_sn} onChange={(e) => setP(p.key, { printer_sn: e.target.value.toUpperCase() })} onBlur={() => lookup(p)} />
+              <Field label="Original model in Zoho" hint="Type part of the name or part code, e.g. T6204e" className="wide">
+                <ZohoItemPick item={p.from_item} label={`original model of printer ${i + 1}`} onPick={(it) => setP(p.key, { from_item: it, model_from: it.id ? shortModel(it.name) : p.model_from })} />
+              </Field>
+              <Field label="Printer serial" required error={errors[`p${i}.printer_sn`]} hint={p.from_item.id ? 'Pick from Zoho stock or type it' : 'Choose the Zoho model above to pick from stock'}>
+                <ZohoSerialPick itemId={p.from_item.id} value={p.printer_sn} label={`serial of printer ${i + 1}`}
+                  onChange={(v) => setP(p.key, { printer_sn: v })} onPick={(v) => { setP(p.key, { printer_sn: v }); setTimeout(() => lookup({ ...p, printer_sn: v }), 0); }} onBlur={() => lookup(p)} />
               </Field>
               <Field label="Customer" hint="From the care pack register"><input type="text" value={p.customer_name} onChange={(e) => setP(p.key, { customer_name: e.target.value })} /></Field>
               <Field label="Original model" required error={errors[`p${i}.model_from`]}>
                 <Suggest value={p.model_from} onChange={(v) => setP(p.key, { model_from: v })} options={models} onPick={(o) => setP(p.key, { model_from: o.label })} />
+              </Field>
+              <Field label="Converted to model in Zoho" hint="Optional: the Zoho item it becomes">
+                <ZohoItemPick item={p.to_item} label={`converted model of printer ${i + 1}`} onPick={(it) => {
+                  const short = it.id ? shortModel(it.name) : '';
+                  const m = models.find((o) => o.label.toUpperCase() === short.toUpperCase());
+                  setP(p.key, { to_item: it, ...(it.id ? { model_to: m ? m.label : short, model_to_id: m ? m.id : '' } : {}) });
+                }} />
               </Field>
               <Field label="Converted to model" required={conv.types.includes('Model change')} error={errors[`p${i}.model_to`]}
                 hint={can.manage(user) ? <button type="button" className="linkbtn" onClick={() => setAddModel({ onDone: (code) => setP(p.key, { model_to: code }) })}>Add a new model</button> : 'Leave empty if the model did not change'}>
@@ -229,11 +246,16 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
                 {x.action !== 'REMOVED' ? <div className="cp-f cp-wide"><span>Part source</span>{vendorSelect(x.source_vendor_id, (v) => setPart(p.key, x.key, { source_vendor_id: v }), `source of ${x.part || 'part'}`)}</div> : <div className="cp-wide" />}
                 <button type="button" className="iconbtn cp-del" aria-label={`Remove ${x.part || 'part'}`} title="Remove this part" onClick={() => setP(p.key, { parts: p.parts.filter((y) => y.key !== x.key) })}><Icon name="trash" size={18} /></button>
                 {x.action !== 'ADDED' && <>
+                  <div className="cp-f cp-wide"><span>{x.action === 'REMOVED' ? 'Part removed (Zoho item)' : 'Old part (Zoho item)'}</span>
+                    <ZohoItemPick item={x.old_item} small label={`old ${x.part || 'part'} of printer ${i + 1}`} onPick={(it) => setPart(p.key, x.key, { old_item: it })} /></div>
                   <label className="cp-f"><span>{x.action === 'REMOVED' ? 'Serial of part removed' : 'Old part serial'}</span><input type="text" className="upper mono" value={x.old_sn} onChange={(e) => setPart(p.key, x.key, { old_sn: e.target.value.toUpperCase() })} /></label>
                   <label className="cp-f"><span>Old spec</span><input type="text" placeholder="e.g. 200 dpi" value={x.old_spec} onChange={(e) => setPart(p.key, x.key, { old_spec: e.target.value })} /></label>
                 </>}
                 {x.action !== 'REMOVED' && <>
-                  <label className="cp-f"><span>{x.action === 'ADDED' ? 'Serial of part added' : 'New part serial'}</span><input type="text" className="upper mono" value={x.new_sn} onChange={(e) => setPart(p.key, x.key, { new_sn: e.target.value.toUpperCase() })} /></label>
+                  <div className="cp-f cp-wide"><span>{x.action === 'ADDED' ? 'Part added (Zoho item)' : 'New part (Zoho item)'}</span>
+                    <ZohoItemPick item={x.new_item} small label={`new ${x.part || 'part'} of printer ${i + 1}`} onPick={(it) => setPart(p.key, x.key, { new_item: it })} /></div>
+                  <div className="cp-f"><span>{x.action === 'ADDED' ? 'Serial of part added' : 'New part serial'}</span>
+                    <ZohoSerialPick itemId={x.new_item.id} value={x.new_sn} label={`serial of new ${x.part || 'part'}`} onChange={(v) => setPart(p.key, x.key, { new_sn: v })} onPick={(v) => setPart(p.key, x.key, { new_sn: v })} /></div>
                   <label className="cp-f"><span>New spec</span><input type="text" placeholder={x.action === 'ADDED' ? 'e.g. RFID' : 'e.g. 300 dpi'} value={x.new_spec} onChange={(e) => setPart(p.key, x.key, { new_spec: e.target.value })} /></label>
                 </>}
               </div>
@@ -348,7 +370,7 @@ export function ConversionDetail({ user, id }) {
             </dl>
             {p.parts.length > 0 && <div className="tablewrap" style={{ marginTop: 10 }}><table className="data">
               <thead><tr><th>Part</th><th>Action</th><th>Old part</th><th>New part</th><th>Source</th></tr></thead>
-              <tbody>{p.parts.map((x) => <tr key={x.id}><td>{x.part}</td><td>{x.action.toLowerCase()}</td><td className="mono">{spec(x.old_sn, x.old_spec)}</td><td className="mono">{spec(x.new_sn, x.new_spec)}</td><td>{x.source_name || '—'}</td></tr>)}</tbody>
+              <tbody>{p.parts.map((x) => <tr key={x.id}><td>{x.part}{(x.new_item_sku || x.old_item_sku) && <div className="small muted mono">{[x.old_item_sku, x.new_item_sku].filter(Boolean).join(' → ')}</div>}</td><td>{x.action.toLowerCase()}</td><td className="mono">{spec(x.old_sn, x.old_spec)}</td><td className="mono">{spec(x.new_sn, x.new_spec)}</td><td>{x.source_name || '—'}</td></tr>)}</tbody>
             </table></div>}
             {ck?.notes?.length > 0 && <div className="dupnotes" style={{ marginTop: 8 }}>{ck.notes.map((n, k) => <div key={k} className={n.tone}>{n.text}</div>)}</div>}
           </section>
@@ -461,5 +483,89 @@ function EmailPanel({ conv, onChanged }) {
       </div>
       <p className="small muted" style={{ marginTop: 6 }}>From the app: sent as "{'{your company}'} via TrackMyRMA", replies come to your company email. From your mailbox: open the .eml (or paste the copied email), send it, then press "I sent it from my mailbox".</p>
     </section>
+  );
+}
+
+// ---------------------------------------------------------------- Zoho pickers (read only)
+// Type-ahead over the company's Zoho items (needs Zoho Books connected in Company settings).
+function ZohoItemPick({ item, onPick, label, small }) {
+  const [q, setQ] = useState('');
+  const [list, setList] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState('');
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function search(text) {
+    setQ(text);
+    clearTimeout(timer.current);
+    if (text.trim().length < 2) { setList([]); setNote(''); return; }
+    timer.current = setTimeout(async () => {
+      setNote('Searching Zoho…');
+      try { const r = await get(`/api/conversions/zoho/items?q=${encodeURIComponent(text.trim())}`); setList(r.items); setNote(r.items.length ? '' : 'Nothing found in Zoho'); setOpen(true); }
+      catch (e) { setList([]); setNote(e.message); }
+    }, 350);
+  }
+  if (item?.id) {
+    return (
+      <div className={`zpick-chosen${small ? ' small' : ''}`}>
+        <span title={item.name}><b className="mono">{item.sku || '—'}</b> {item.name}</span>
+        <button type="button" className="linkbtn" aria-label={`Change ${label}`} onClick={() => onPick(noItem)}>Change</button>
+      </div>
+    );
+  }
+  return (
+    <div className="suggest">
+      <input type="search" value={q} placeholder="Search Zoho items…" aria-label={`Search Zoho for ${label}`} autoComplete="off"
+        onChange={(e) => search(e.target.value)} onFocus={() => list.length && setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
+      {note && <small className={/Zoho (connection|is not)|grant|permission|not set up|not connected/i.test(note) ? 'err-text' : 'muted'}>{note}</small>}
+      {open && list.length > 0 && (
+        <ul role="listbox">
+          {list.map((o) => (
+            <li key={o.id}><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onPick({ id: o.id, sku: o.sku, name: o.name }); setQ(''); setOpen(false); }}>
+              <span>{o.name}</span><small className="mono">{o.sku || 'no part code'}{o.serialTracked ? '' : ' · serials not tracked'}</small>
+            </button></li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+// Serial input with a list of the Zoho item's serials in stock. Typing filters the list; any serial can still be typed.
+const serialCache = new Map();
+function ZohoSerialPick({ itemId, value, onChange, onPick, onBlur, label }) {
+  const [state, setState] = useState({ list: null, err: '', busy: false });
+  const [open, setOpen] = useState(false);
+  useEffect(() => { setState({ list: serialCache.get(itemId) || null, err: '', busy: false }); }, [itemId]);
+  async function load(force) {
+    if (!itemId) return;
+    if (!force && serialCache.has(itemId)) { setState({ list: serialCache.get(itemId), err: '', busy: false }); setOpen(true); return; }
+    setState((x) => ({ ...x, busy: true, err: '' }));
+    try { const r = await get(`/api/conversions/zoho/serials?item=${encodeURIComponent(itemId)}`); serialCache.set(itemId, r.serials); setState({ list: r.serials, err: '', busy: false }); setOpen(true); }
+    catch (e) { setState({ list: null, err: e.message, busy: false }); }
+  }
+  const q = String(value || '').trim().toUpperCase();
+  const shown = (state.list || []).filter((x) => !q || x.sn.toUpperCase().includes(q)).slice(0, 40);
+  return (
+    <div className="suggest zserial">
+      <div className="row tight" style={{ flexWrap: 'nowrap' }}>
+        <input type="text" className="upper mono" value={value} aria-label={label} autoComplete="off"
+          onChange={(e) => { onChange(e.target.value.toUpperCase()); if (state.list) setOpen(true); }}
+          onFocus={() => state.list && setOpen(true)} onBlur={() => { setTimeout(() => setOpen(false), 150); onBlur?.(); }} />
+        {itemId && <button type="button" className="btn ghost small" onClick={() => load(!!state.list)} disabled={state.busy} title="Serials of this item in Zoho stock">
+          {state.busy ? 'Loading…' : state.list ? `In stock (${state.list.length})` : 'Zoho stock'}</button>}
+      </div>
+      {state.err && <small className="err-text">{state.err}</small>}
+      {open && state.list && (
+        <ul role="listbox">
+          {shown.length === 0 && <li className="muted small" style={{ padding: 8 }}>{state.list.length ? 'No serial in stock matches' : 'No serials of this item in Zoho stock'}</li>}
+          {shown.map((x) => (
+            <li key={x.sn}><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { onPick(x.sn.toUpperCase()); setOpen(false); }}>
+              <span className="mono">{x.sn}</span>{x.used && <small className="warn-text">Already used: {x.used}</small>}
+            </button></li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

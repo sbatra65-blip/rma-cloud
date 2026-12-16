@@ -795,6 +795,9 @@ async function handle(request, env, ctx) {
     if (path === '/api/conversions' && method === 'GET') return respond(await ccall(env, user, 'convList', q));
     if (path === '/api/conversions' && method === 'POST') return respond(await ccall(env, user, 'convSave', await body(request)));
     if (path === '/api/conversions/serial' && method === 'GET') return respond(await ccall(env, user, 'convSerialInfo', { sn: q.sn }));
+    // Zoho lookups for the conversion form (read only): items by name/SKU, then that item's serials in stock.
+    if (path === '/api/conversions/zoho/items' && method === 'GET') return respond(await ccall(env, user, 'convZohoItems', { q: q.q }));
+    if (path === '/api/conversions/zoho/serials' && method === 'GET') return respond(await ccall(env, user, 'convZohoSerials', { itemId: q.item }));
     if (path === '/api/conversions/check' && method === 'POST') return respond(await ccall(env, user, 'convCheck', await body(request)));
     if (path === '/api/conversions/vendors' && method === 'POST') return respond(await ccall(env, user, 'convVendorAdd', await body(request)));
     m = path.match(/^\/api\/conversions\/(\d{1,12})$/);

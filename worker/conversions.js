@@ -7,6 +7,7 @@
 // Tables are created on first use; nothing existing is changed.
 import { ValidationError } from './validate.js';
 import { isHeadPart } from './devices.js';
+import { useZohoDev } from './zoho.js';
 
 export const CONV_TYPES = ['Model change', 'Resolution change', 'RFID added', 'RFID removed', 'Part replaced', 'Part added', 'Part removed', 'Other'];
 export const CONV_ACTIONS = ['REPLACED', 'ADDED', 'REMOVED'];
@@ -20,6 +21,11 @@ const clean = (s, max = 200) => String(s ?? '').trim().replace(/\s+/g, ' ').slic
 const snClean = (s) => String(s ?? '').trim().replace(/\s+/g, '').toUpperCase().slice(0, 100);
 const isRfid = (p) => /rfid/i.test(String(p || ''));
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// A Zoho item picked in the form: { id, sku, name }. Kept short; only digits allowed in the id.
+const zitem = (o) => {
+  const id = String(o?.id ?? '').replace(/\D/g, '').slice(0, 30);
+  return id ? { id, sku: clean(o.sku, 80) || null, name: clean(o.name, 200) || null } : { id: null, sku: null, name: null };
+};
 const dmy = (iso) => (/^\d{4}-\d{2}-\d{2}$/.test(iso || '') ? `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}` : iso || '');
 
 export const conversionMethods = {
@@ -41,6 +47,13 @@ export const conversionMethods = {
       id INTEGER PRIMARY KEY AUTOINCREMENT, conversion_id INTEGER NOT NULL, printer_id INTEGER NOT NULL, seq INTEGER NOT NULL,
       action TEXT NOT NULL, part TEXT NOT NULL, old_sn TEXT, old_sn_norm TEXT, old_spec TEXT, new_sn TEXT, new_sn_norm TEXT, new_spec TEXT,
       source_vendor_id INTEGER, source_name TEXT)`);
+    // Zoho item links (added Dec 2026): which Zoho item each model / part is, so serials can be picked from Zoho stock.
+    const addCols = (table, cols) => {
+      const have = this.sql.exec(`PRAGMA table_info(${table})`).toArray().map((c) => c.name);
+      for (const c of cols) if (!have.includes(c)) this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${c} TEXT`);
+    };
+    addCols('conversion_printers', ['from_item_id', 'from_item_sku', 'from_item_name', 'to_item_id', 'to_item_sku', 'to_item_name']);
+    addCols('conversion_parts', ['old_item_id', 'old_item_sku', 'old_item_name', 'new_item_id', 'new_item_sku', 'new_item_name']);
     this.sql.exec('CREATE INDEX IF NOT EXISTS conv_printer_sn ON conversion_printers(printer_sn_norm)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS conv_part_new ON conversion_parts(new_sn_norm)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS conv_part_old ON conversion_parts(old_sn_norm)');
@@ -175,6 +188,7 @@ export const conversionMethods = {
       if (!parts.length && !types.includes('Model change') && !types.includes('Other')) throw new ValidationError({ [`p${i}.parts`]: `Printer ${n}: add the part that was changed` });
       return {
         printer_sn: sn, printer_sn_norm: snNorm(sn), model_from, model_to: model_to || null, model_to_id: Number(p.model_to_id) || null,
+        from_item: zitem(p.from_item), to_item: zitem(p.to_item),
         customer_name: clean(p.customer_name, 200) || null, vendor_id, vendor_name: vendor_id ? vendors.get(vendor_id).name : clean(p.vendor_name, 200) || null,
         purchase_invoice_no: clean(p.purchase_invoice_no, 80) || null, purchase_invoice_date: pid || null,
         parts: parts.map((x, k) => {
@@ -192,6 +206,7 @@ export const conversionMethods = {
             action, part, old_sn: action === 'ADDED' ? null : old_sn || null, old_spec: action === 'ADDED' ? null : clean(x.old_spec, 60) || null,
             new_sn: action === 'REMOVED' ? null : new_sn || null, new_spec: action === 'REMOVED' ? null : clean(x.new_spec, 60) || null,
             source_vendor_id: sid, source_name: sid ? vendors.get(sid).name : clean(x.source_name, 200) || null,
+            old_item: action === 'ADDED' ? zitem(null) : zitem(x.old_item), new_item: action === 'REMOVED' ? zitem(null) : zitem(x.new_item),
           };
         }),
       };
@@ -228,18 +243,49 @@ export const conversionMethods = {
     }
     v.printers.forEach((p, i) => {
       this.sql.exec(`INSERT INTO conversion_printers (conversion_id, seq, printer_sn, printer_sn_norm, model_from, model_to, model_to_id, customer_name,
-        vendor_id, vendor_name, purchase_invoice_no, purchase_invoice_date) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        vendor_id, vendor_name, purchase_invoice_no, purchase_invoice_date, from_item_id, from_item_sku, from_item_name, to_item_id, to_item_sku, to_item_name)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       cid, i + 1, p.printer_sn, p.printer_sn_norm, p.model_from, p.model_to, p.model_to_id, p.customer_name, p.vendor_id, p.vendor_name,
-      p.purchase_invoice_no, p.purchase_invoice_date);
+      p.purchase_invoice_no, p.purchase_invoice_date, p.from_item.id, p.from_item.sku, p.from_item.name, p.to_item.id, p.to_item.sku, p.to_item.name);
       const pid = this.one('SELECT last_insert_rowid() AS id').id;
       p.parts.forEach((x, k) => {
         this.sql.exec(`INSERT INTO conversion_parts (conversion_id, printer_id, seq, action, part, old_sn, old_sn_norm, old_spec, new_sn, new_sn_norm, new_spec,
-          source_vendor_id, source_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        cid, pid, k + 1, x.action, x.part, x.old_sn, snNorm(x.old_sn), x.old_spec, x.new_sn, snNorm(x.new_sn), x.new_spec, x.source_vendor_id, x.source_name);
+          source_vendor_id, source_name, old_item_id, old_item_sku, old_item_name, new_item_id, new_item_sku, new_item_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        cid, pid, k + 1, x.action, x.part, x.old_sn, snNorm(x.old_sn), x.old_spec, x.new_sn, snNorm(x.new_sn), x.new_spec, x.source_vendor_id, x.source_name,
+        x.old_item.id, x.old_item.sku, x.old_item.name, x.new_item.id, x.new_item.sku, x.new_item.name);
       });
     });
     return this.convGet(user, { id: cid });
   },
+  // ---------- Zoho lookups (read only) ----------
+  // Search Zoho items for the model / part pickers.
+  async convZohoItems(user, { q }) {
+    const text = String(q || '').trim();
+    if (text.length < 2) return { items: [] };
+    if (this.env.ZOHO_DEV_BASE) useZohoDev(this.env.ZOHO_DEV_BASE);
+    const z = await this.zoho();
+    return { items: (await z.itemSearch(text)).slice(0, 40) };
+  },
+  // Serial numbers of a Zoho item that are still in stock, marked if TrackMyRMA already used them in a conversion.
+  async convZohoSerials(user, { itemId }) {
+    const id = String(itemId || '').replace(/\D/g, '');
+    if (!id) throw err(422, 'Choose the model or part from Zoho first.');
+    this.convReady();
+    if (this.env.ZOHO_DEV_BASE) useZohoDev(this.env.ZOHO_DEV_BASE);
+    const z = await this.zoho();
+    const list = await z.serialNumbers(id, { inStockOnly: true });
+    const usedAs = (sn) => {
+      const n = snNorm(sn);
+      if (!n) return null;
+      const pr = this.one(`SELECT c.conv_no FROM conversion_printers p JOIN conversions c ON c.id = p.conversion_id WHERE p.printer_sn_norm = ? ORDER BY c.id DESC LIMIT 1`, n);
+      if (pr) return `printer in ${pr.conv_no}`;
+      const pt = this.one(`SELECT c.conv_no, p.printer_sn FROM conversion_parts x JOIN conversion_printers p ON p.id = x.printer_id JOIN conversions c ON c.id = x.conversion_id
+        WHERE x.new_sn_norm = ? ORDER BY c.id DESC LIMIT 1`, n);
+      return pt ? `fitted in ${pt.printer_sn} (${pt.conv_no})` : null;
+    };
+    return { itemId: id, serials: list.map((x) => ({ sn: x.sn, status: x.status, used: usedAs(x.sn) })) };
+  },
+
   convRow(id) {
     this.convReady();
     const c = this.one('SELECT * FROM conversions WHERE id = ?', Number(id) || 0);

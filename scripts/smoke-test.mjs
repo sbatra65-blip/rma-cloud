@@ -1072,6 +1072,41 @@ console.log('Reminders and OEM chasers');
   await owner('POST', '/api/settings', { ...(sg.settings || sg), staff_stuck_days: 0, oem_chase_part_days: 0 });
 }
 
+// ---- Conversions: models, parts and serials picked from Zoho (stand-in Zoho server) ----
+console.log('Conversions with Zoho items and serials');
+{
+  const { spawn } = await import('node:child_process');
+  const zmock = spawn('node', ['scripts/zoho-mock.mjs', '8798'], { stdio: 'ignore' });
+  await new Promise((x) => setTimeout(x, 600));
+  try {
+    r = await owner('GET', '/api/conversions/zoho/items?q=T6204e');
+    ok(r.status === 422 && /not set up|not connected/i.test(r.data.error || ''), 'Zoho pickers explain when Zoho is not connected', JSON.stringify(r.data));
+    r = await owner('POST', '/api/settings/zoho', { dc: 'local', org_id: '422206824', client_id: 'cid', client_secret: 'csecret' });
+    r = await owner('POST', '/api/settings/zoho/connect', { grant_code: 'good-code' });
+    ok(r.status === 200 && /Mock Org/.test(r.data.message || ''), 'Zoho connected (stand-in)', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('GET', '/api/conversions/zoho/items?q=T6204e');
+    const t62 = (r.data.items || [])[0];
+    ok(r.status === 200 && t62?.sku === 'T6E2X4-F100-00' && t62.serialTracked, 'printer model found in Zoho by name', JSON.stringify(r.data));
+    r = await owner('GET', '/api/conversions/zoho/items?q=P220355');
+    const head = (r.data.items || [])[0];
+    ok(head?.id === '2001', 'part found in Zoho by part code');
+    r = await owner('GET', `/api/conversions/zoho/serials?item=${t62.id}`);
+    ok(r.status === 200 && r.data.serials.length === 3 && r.data.serials.every((x) => !x.used), 'printer serials in Zoho stock listed', JSON.stringify(r.data));
+    r = await owner('GET', '/api/conversions/zoho/serials?item=9999');
+    ok(r.status === 403 && /ZohoInventory\.items\.READ/.test(r.data.error || ''), 'missing Zoho permission explained', JSON.stringify(r.data));
+    r = await owner('POST', '/api/conversions', { conversion: { done_date: '2026-11-28', types: ['Model change', 'Resolution change', 'RFID added'] }, printers: [
+      { printer_sn: 'T6EV3422506097', model_from: 'T6204e', model_to: 'T6304e', from_item: { id: t62.id, sku: t62.sku, name: t62.name }, to_item: { id: '1002', sku: 'T6E3X4-F101-00', name: 'Printronix Barcode Printer T6304e with Peel-Off Kit' },
+        parts: [{ action: 'REPLACED', part: 'Print head', old_sn: '1T264101886', old_spec: '200 dpi', new_sn: '1T264101836', new_spec: '300 dpi', new_item: { id: head.id, sku: head.sku, name: head.name } }] }] });
+    const zc = r.data.conversion;
+    ok(r.status === 200 && zc.printers[0].from_item_sku === 'T6E2X4-F100-00' && zc.printers[0].parts[0].new_item_sku === 'P220355-001', 'Zoho items saved with the conversion', JSON.stringify(r.data).slice(0, 300));
+    r = await owner('GET', `/api/conversions/zoho/serials?item=${head.id}`);
+    ok(/fitted in T6EV3422506097/.test(r.data.serials.find((x) => x.sn === '1T264101836')?.used || ''), 'serial already fitted is marked in the Zoho list');
+    r = await owner('GET', `/api/conversions/zoho/serials?item=${t62.id}`);
+    ok(/printer in CNV-/.test(r.data.serials.find((x) => x.sn === 'T6EV3422506097')?.used || ''), 'printer already converted is marked in the Zoho list');
+    r = await owner('DELETE', `/api/conversions/${zc.id}`);
+  } finally { zmock.kill(); }
+}
+
 console.log('Recovery and reset');
 r = await owner('POST', '/api/auth/logout');
 const phone = client('Chrome on Android');

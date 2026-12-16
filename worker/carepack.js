@@ -6,7 +6,7 @@ import {
 } from './catalog.js';
 import { Checker, ValidationError, today } from './validate.js';
 import { encryptSecret, decryptSecret } from './crypto.js';
-import { Zoho } from './zoho.js';
+import { Zoho, useZohoDev } from './zoho.js';
 
 const err = (status, message, extra = {}) => Object.assign(new Error(message), { status, extra });
 const blank = (s) => s === null || s === undefined || String(s).trim() === '';
@@ -760,6 +760,7 @@ export const carePackMethods = {
 
   // ---------- Zoho ----------
   async zoho() {
+    if (this.env.ZOHO_DEV_BASE) useZohoDev(this.env.ZOHO_DEV_BASE); // local tests only
     const s = this.settings();
     const secretEnc = this.one("SELECT value FROM meta WHERE key = 'zoho:secret'")?.value;
     const refreshEnc = this.one("SELECT value FROM meta WHERE key = 'zoho:refresh'")?.value;
@@ -777,6 +778,7 @@ export const carePackMethods = {
     });
   },
   async zohoSaveConfig(user, { dc, org_id, client_id, client_secret }) {
+    if (this.env.ZOHO_DEV_BASE) useZohoDev(this.env.ZOHO_DEV_BASE); // local tests only
     if (!isAdmin(user)) throw err(403, 'Only an Admin can do this.');
     const v = new Checker({ dc, org_id, client_id }).oneOf('dc', Object.keys(Zoho.DCS), { required: true, label: 'Data centre' })
       .text('org_id', { max: 50, label: 'Organisation ID' }).text('client_id', { max: 200, label: 'Client ID' }).done();
@@ -789,6 +791,7 @@ export const carePackMethods = {
     return this.cpSettings();
   },
   async zohoConnect(user, { grant_code }) {
+    if (this.env.ZOHO_DEV_BASE) useZohoDev(this.env.ZOHO_DEV_BASE); // local tests only
     if (!isAdmin(user)) throw err(403, 'Only an Admin can do this.');
     if (blank(grant_code)) throw new ValidationError({ grant_code: 'Paste a fresh grant code from api-console.zoho.com' });
     const s = this.settings();

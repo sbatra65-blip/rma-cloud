@@ -20,6 +20,10 @@ async function tokenPost(accounts, form) {
   try { return JSON.parse(text); } catch { return { error: 'non_json', raw: text.slice(0, 300) }; }
 }
 
+// Local tests only: point every Zoho call at a stand-in server.
+export function useZohoDev(base) { if (base) DCS.local = [base, base]; }
+const scopeHelp = 'The Zoho connection is missing permission to read items and serial numbers. Company settings → Zoho Books: generate a NEW grant code with the scope shown there (it now includes ZohoBooks.items.READ and ZohoInventory.items.READ) and click Connect again.';
+
 export class Zoho {
   static DCS = DCS;
   static excludedPoStatus(s) { return ['draft', 'cancelled', 'canceled', 'deleted'].includes(String(s || '').trim().toLowerCase()); }
@@ -31,7 +35,7 @@ export class Zoho {
     const r = await tokenPost(accounts, { code, client_id: clientId, client_secret: clientSecret, grant_type: 'authorization_code' });
     if (r.refresh_token) return r.refresh_token;
     const why = r.error === 'invalid_code'
-      ? 'the grant code is invalid, expired or already used. Generate a NEW code (it lasts a few minutes) with scope ZohoBooks.fullaccess.all and try again'
+      ? 'the grant code is invalid, expired or already used. Generate a NEW code (it lasts a few minutes) with the scope shown in Company settings and try again'
       : r.error === 'invalid_client' ? 'Client ID / Secret are wrong, or belong to a different data centre than the one selected'
         : `${r.error || 'no refresh token returned'}${r.raw ? `: ${r.raw}` : ''}`;
     throw zerr(422, `Zoho connect failed — ${why}. (Calling ${accounts}.)`);
@@ -70,8 +74,57 @@ export class Zoho {
       return this.call(method, path, { query, body }, true);
     }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || (data.code && data.code !== 0)) throw zerr(502, `Zoho Books said: ${data.message || `HTTP ${res.status}`}${data.code ? ` (code ${data.code})` : ''}`);
+    if (!res.ok || (data.code && data.code !== 0)) {
+      if (/scope|not authori[sz]ed|permission/i.test(String(data.message || '')) || res.status === 403) throw zerr(403, scopeHelp);
+      throw zerr(502, `Zoho Books said: ${data.message || `HTTP ${res.status}`}${data.code ? ` (code ${data.code})` : ''}`);
+    }
     return data;
+  }
+
+  // Zoho Inventory API (same organisation and sign-in as Books).
+  async callInventory(path, query = {}, retried = false) {
+    const url = new URL(`${this.api}/inventory/v1/${path}`);
+    url.searchParams.set('organization_id', this.orgId);
+    for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
+    const res = await fetch(url, { headers: { Authorization: `Zoho-oauthtoken ${await this.token(retried)}` } });
+    if (res.status === 401 && !retried) {
+      const body = await res.clone().json().catch(() => ({}));
+      if (/scope/i.test(String(body.message || ''))) throw zerr(403, scopeHelp);
+      this.cache.set(null);
+      return this.callInventory(path, query, true);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || (data.code && data.code !== 0)) {
+      if (/scope|not authori[sz]ed|permission/i.test(String(data.message || '')) || res.status === 401 || res.status === 403) throw zerr(403, scopeHelp);
+      throw zerr(502, `Zoho Inventory said: ${data.message || `HTTP ${res.status}`}${data.code ? ` (code ${data.code})` : ''}`);
+    }
+    return data;
+  }
+
+  // Items whose name or SKU matches the text (for picking part codes).
+  async itemSearch(text) {
+    const d = await this.call('GET', 'items', { query: { search_text: String(text || '').slice(0, 100), per_page: 50, filter_by: 'Status.Active' } });
+    return (d.items || []).map((i) => ({ id: str(i.item_id), name: str(i.name), sku: str(i.sku) || '', serialTracked: !!i.track_serial_number }));
+  }
+
+  // The item with exactly this SKU (part code), or null.
+  async itemBySku(sku) {
+    const want = String(sku || '').trim().toUpperCase();
+    if (!want) return null;
+    const list = await this.itemSearch(want);
+    return list.find((i) => i.sku.toUpperCase() === want) || null;
+  }
+
+  // Serial numbers of an item. inStockOnly = only those not yet sold, fitted or moved out.
+  async serialNumbers(itemId, { inStockOnly = true, maxPages = 5 } = {}) {
+    const out = [];
+    for (let page = 1; page <= maxPages; page++) {
+      const d = await this.callInventory('items/serialnumbers', { item_id: itemId, show_transacted_out: inStockOnly ? 'false' : 'true', per_page: 200, page, sort_column: 'serialnumber' });
+      const list = d.serial_numbers || [];
+      for (const x of list) out.push({ id: str(x.serialnumber_id), sn: str(x.serialnumber) || '', status: str(x.status) || '', out: !!x.is_transacted_out });
+      if (list.length < 200) break;
+    }
+    return out;
   }
 
   async test() {
