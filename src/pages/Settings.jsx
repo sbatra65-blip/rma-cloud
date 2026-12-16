@@ -321,7 +321,7 @@ function ZohoWritebackPanel() {
     <div style={{ marginTop: 18, borderTop: '1px solid var(--line)', paddingTop: 14 }}>
       <h3 className="subhead">Write conversions to Zoho</h3>
       <p className="muted small">Creates one inventory adjustment (reason PRINTER CONVERTED) per conversion: old model out and new model in with the printer serial, part fitted out and part removed in with their serials.
-        You see every line and a stock check first. Start with <b>Test</b> on a test copy of your organisation; the items there must have the same SKUs. TrackMyRMA never edits or deletes an adjustment once created.</p>
+        Staff prepare it, an Admin approves it here, and only then is it sent. Start with <b>Test</b> on a test copy of your organisation; the items there must have the same SKUs. TrackMyRMA never edits or deletes an adjustment once created.</p>
       <div className="fields" style={{ marginTop: 10 }}>
         <Field label="Mode"><select value={w.mode} onChange={(e) => { setLocs(null); setW({ ...w, mode: e.target.value, locationId: '', locationName: '' }); }}>
           <option value="off">Off</option><option value="test">Test organisation</option><option value="live">Live books</option></select></Field>
@@ -332,7 +332,7 @@ function ZohoWritebackPanel() {
             : <button type="button" className="btn ghost small" disabled={busy === 'locs' || (w.mode === 'test' && !w.testOrg)} onClick={loadLocs}>{busy === 'locs' ? 'Loading…' : 'Load locations'}</button>}
         </Field>}
       </div>
-      {w.mode !== 'off' && <div className="notice" style={{ marginTop: 8 }}>Turn on approval for inventory adjustments in that Zoho organisation's settings, so adjustments from TrackMyRMA arrive as drafts and stock changes only when you approve them in Zoho. If approval is off, Zoho changes stock at once; TrackMyRMA tells you when that happens.{w.mode === 'live' ? ' Live: every send still needs the preview and typing LIVE.' : ''}</div>}
+      {w.mode !== 'off' && <div className="notice" style={{ marginTop: 8 }}>Staff prepare the adjustment and send it for approval. It goes to Zoho only when an Admin approves it in TrackMyRMA, after a fresh stock check. Zoho then adjusts stock at once.{w.mode === 'live' ? ' Live: approving also needs typing LIVE.' : ''}</div>}
       <div className="row" style={{ marginTop: 10 }}><button type="button" className="btn primary small" disabled={busy === 'save'} onClick={save}>{busy === 'save' ? 'Saving…' : 'Save'}</button></div>
     </div>
   );

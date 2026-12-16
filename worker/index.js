@@ -801,7 +801,7 @@ async function handle(request, env, ctx) {
     m = path.match(/^\/api\/conversions\/(\d{1,12})\/zoho-adjustment$/);
     if (m && method === 'POST') {
       const b = await body(request);
-      return respond(await ccall(env, user, b.refresh ? 'convZohoRefresh' : b.post ? 'convZohoPost' : 'convZohoPlan', { id: m[1], edits: b.edits, confirm: b.confirm }));
+      return respond(await ccall(env, user, b.refresh ? 'convZohoRefresh' : b.request ? 'convZohoRequest' : b.cancel ? 'convZohoCancel' : b.post ? 'convZohoPost' : 'convZohoPlan', { id: m[1], edits: b.edits, confirm: b.confirm, note: b.note }));
     }
     if (path === '/api/conversions/check' && method === 'POST') return respond(await ccall(env, user, 'convCheck', await body(request)));
     if (path === '/api/conversions/vendors' && method === 'POST') return respond(await ccall(env, user, 'convVendorAdd', await body(request)));

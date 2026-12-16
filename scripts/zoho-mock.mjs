@@ -42,9 +42,13 @@ http.createServer((req, res) => {
     let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
       const body = JSON.parse(b || '{}');
       const id = `9${adjustments.length + 1}`;
-      // Approval for adjustments is on (like the real setting), so a new adjustment waits as a draft.
-      adjustments.push({ id, org: u.searchParams.get('organization_id'), body, status: 'draft' });
-      send(201, { code: 0, message: 'The inventory adjustment has been created.', inventory_adjustment: { inventory_adjustment_id: id, reference_number: body.reference_number, status: 'draft' } });
+      // Like Zoho Books (no approval for adjustments): stock is adjusted at once.
+      adjustments.push({ id, org: u.searchParams.get('organization_id'), body, status: 'adjusted' });
+      for (const l of body.line_items || []) {
+        const list = (serials[l.item_id] ||= []);
+        for (const sn of l.serial_numbers || []) { if (l.quantity_adjusted < 0) { const i = list.indexOf(sn); if (i >= 0) list.splice(i, 1); } else list.push(sn); }
+      }
+      send(201, { code: 0, message: 'The inventory adjustment has been created.', inventory_adjustment: { inventory_adjustment_id: id, reference_number: body.reference_number, status: 'adjusted' } });
     });
     return;
   }

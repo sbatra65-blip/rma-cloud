@@ -17,7 +17,7 @@ const zLabel = (s) => ZSTATUS[s] || [s ? `Zoho: ${s}` : 'Zoho status unknown', '
 // What is still needed before a conversion is Finished (email sent + adjusted in the live Zoho books).
 const missing = (c) => (c.status === 'CLOSED' || c.status === 'FINISHED' ? [] : [
   ...(c.email_sent_at ? [] : ['email']),
-  ...(c.zoho_adj_status === 'adjusted' && c.zoho_adj_mode === 'live' ? [] : [c.zoho_adj_status && c.zoho_adj_mode === 'live' ? 'Zoho approval' : 'Zoho']),
+  ...(c.zoho_adj_status === 'adjusted' && c.zoho_adj_mode === 'live' ? [] : [c.zoho_req_at && !c.zoho_adj_status ? 'Admin approval for Zoho' : c.zoho_adj_status && c.zoho_adj_mode === 'live' ? 'Zoho status' : 'Zoho']),
 ]);
 let seq = 0;
 const key = () => `k${++seq}`;
@@ -406,64 +406,75 @@ export function ConversionDetail({ user, id }) {
   );
 }
 
-// Write this conversion to Zoho as one inventory adjustment (preview + stock check first).
+// Write this conversion to Zoho as one inventory adjustment. Staff prepare it; an Admin approves it here,
+// and only then is it sent to Zoho (Zoho Books has no approval step for adjustments).
 function ZohoAdjPanel({ user, conv, onChanged }) {
   const toast = useToast();
   const [mode, setMode] = useState(null);
   const [plan, setPlan] = useState(null);
   const [edits, setEdits] = useState({});
   const [confirmLive, setConfirmLive] = useState('');
+  const [note, setNote] = useState('');
   const [busy, setBusy] = useState('');
+  const url = `/api/conversions/${conv.id}/zoho-adjustment`;
   useEffect(() => { get('/api/settings/zoho-writeback').then((w) => setMode(w.mode)).catch(() => setMode('off')); }, []);
+  const waiting = !!conv.zoho_req_at && !conv.zoho_adj_id;
+  useEffect(() => { if (waiting && mode && mode !== 'off' && !plan) preview(); }, [waiting, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const call = async (what, b, done) => {
+    setBusy(what);
+    try { const r = await post(url, b); done(r); } catch (e) { toast(e.message, true); } finally { setBusy(''); }
+  };
   if (conv.zoho_adj_id) {
     const [zl, zt] = zLabel(conv.zoho_adj_status);
-    const refresh = async () => {
-      setBusy('refresh');
-      try { const r = await post(`/api/conversions/${conv.id}/zoho-adjustment`, { refresh: true }); onChanged(r); toast(r.gone ? 'The adjustment is no longer in Zoho. You can send a new draft.' : 'Zoho status updated'); }
-      catch (e) { toast(e.message, true); } finally { setBusy(''); }
-    };
     return <section className="panel"><div className="spread"><h2>Zoho stock</h2><span className={`pill ${zt}`}>{zl}</span></div>
-      <p className="small muted">Inventory adjustment <b className="mono">{conv.zoho_adj_ref || conv.zoho_adj_id}</b> · {conv.zoho_adj_mode === 'live' ? 'live books' : 'TEST organisation'} {conv.zoho_adj_org} · sent by {conv.zoho_adj_by} · {fmtDate(new Date(conv.zoho_adj_at).toISOString().slice(0, 10))}.</p>
-      {conv.zoho_adj_status !== 'adjusted' && <p className="small">Stock changes only when you open this adjustment in Zoho Inventory → Inventory Adjustments and approve it / click <b>Convert to Adjusted</b>. Then press <b>Check Zoho status</b>. To change it, edit or delete it in Zoho; TrackMyRMA never changes it.</p>}
+      <p className="small muted">Inventory adjustment <b className="mono">{conv.zoho_adj_ref || conv.zoho_adj_id}</b> · {conv.zoho_adj_mode === 'live' ? 'live books' : 'TEST organisation'} {conv.zoho_adj_org} · approved and sent by {conv.zoho_adj_by} · {fmtDate(new Date(conv.zoho_adj_at).toISOString().slice(0, 10))}{conv.zoho_req_by && conv.zoho_req_by !== conv.zoho_adj_by ? ` · prepared by ${conv.zoho_req_by}` : ''}.</p>
+      {conv.zoho_adj_status !== 'adjusted' && <p className="small">Zoho has not adjusted the stock yet. Open it in Zoho (Items → Inventory Adjustments), then press <b>Check Zoho status</b>.</p>}
       {conv.zoho_adj_status === 'adjusted' && conv.zoho_adj_mode !== 'live' && <p className="small muted">Test organisation only, so this does not count towards Finished.</p>}
-      <div className="row" style={{ marginTop: 8 }}><button type="button" className="btn ghost small" disabled={busy === 'refresh'} onClick={refresh}>{busy === 'refresh' ? 'Checking…' : 'Check Zoho status'}</button></div></section>;
+      <p className="small muted">Any correction is made in Zoho; TrackMyRMA never changes or deletes it.</p>
+      <div className="row" style={{ marginTop: 8 }}><button type="button" className="btn ghost small" disabled={busy === 'refresh'} onClick={() => call('refresh', { refresh: true }, (r) => { onChanged(r); toast(r.gone ? 'The adjustment is no longer in Zoho. You can prepare it again.' : 'Zoho status updated'); })}>{busy === 'refresh' ? 'Checking…' : 'Check Zoho status'}</button></div></section>;
   }
   if (!mode || mode === 'off') return null;
   const key = (l) => `${l.liveItemId}|${l.sign}`;
   const editList = () => Object.entries(edits).map(([k, serials]) => { const [liveItemId, sign] = k.split('|'); return { liveItemId, sign, serials }; });
-  async function preview() {
-    setBusy('plan');
-    try { setPlan(await post(`/api/conversions/${conv.id}/zoho-adjustment`, { edits: editList() })); } catch (e) { toast(e.message, true); } finally { setBusy(''); }
-  }
-  async function create() {
-    setBusy('post');
-    try {
-      const r = await post(`/api/conversions/${conv.id}/zoho-adjustment`, { post: true, edits: editList(), confirm: confirmLive });
-      toast(r.adjustment.status === 'adjusted' ? 'Zoho adjusted the stock at once: approval for inventory adjustments is off in that Zoho organisation.' : `Draft ${r.adjustment.ref || r.adjustment.id} is waiting in Zoho for your approval`, r.adjustment.status === 'adjusted'); setPlan(null); onChanged(r);
-    } catch (e) { toast(e.message, true); if (e.data?.plan) setPlan(e.data.plan); } finally { setBusy(''); }
-  }
+  function preview() { call('plan', waiting ? {} : { edits: editList() }, setPlan); }
+  const admin = can.admin(user);
+  const liveOk = plan?.mode !== 'live' || confirmLive === 'LIVE';
+  const approve = () => call('post', { post: true, edits: editList(), confirm: confirmLive }, (r) => {
+    toast(r.adjustment.status === 'adjusted' ? `Approved. Adjustment ${r.adjustment.ref || r.adjustment.id} is in Zoho and stock is updated.` : `Sent to Zoho as ${r.adjustment.status || 'unknown status'}.`); setPlan(null); onChanged(r);
+  });
   return (
     <section className="panel">
-      <div className="spread"><h2>Zoho stock</h2><span className={`pill ${mode === 'live' ? 'ok' : 'warn'}`}>{mode === 'live' ? 'Live books' : 'Test organisation'}</span></div>
-      <p className="small muted">Sends one inventory adjustment to Zoho as a draft, reason PRINTER CONVERTED: old model and fitted parts go out, new model and removed parts come in, with their serials. Stock changes only when you approve it in Zoho.</p>
-      {!plan && <div className="row" style={{ marginTop: 8 }}><button type="button" className="btn ghost" disabled={busy === 'plan'} onClick={preview}>{busy === 'plan' ? 'Checking Zoho…' : 'Preview Zoho adjustment'}</button></div>}
+      <div className="spread"><h2>Zoho stock</h2>
+        <span className={`pill ${waiting ? 'warn' : ''}`}>{waiting ? 'Waiting for approval' : mode === 'live' ? 'Live books' : 'Test organisation'}</span></div>
+      {waiting
+        ? <p className="small">Prepared by <b>{conv.zoho_req_by}</b> on {fmtDate(new Date(conv.zoho_req_at).toISOString().slice(0, 10))}. Nothing is in Zoho yet. {admin ? 'Check the lines, then approve to send it to Zoho.' : 'An Admin approves it before it goes to Zoho.'}</p>
+        : <p className="small muted">One inventory adjustment, reason PRINTER CONVERTED: old model and fitted parts go out, new model and removed parts come in, with their serials. It goes to Zoho only after an Admin approves it here.</p>}
+      {conv.zoho_rej_at && !waiting && <p className="small warn-text">Last request withdrawn / rejected by {conv.zoho_rej_by}{conv.zoho_rej_note ? `: ${conv.zoho_rej_note}` : ''}.</p>}
+      {!plan && <div className="row" style={{ marginTop: 8 }}><button type="button" className="btn ghost" disabled={busy === 'plan'} onClick={preview}>{busy === 'plan' ? 'Checking Zoho…' : waiting ? 'Show lines' : 'Preview Zoho adjustment'}</button></div>}
       {plan && <>
-        <p className="small" style={{ marginTop: 8 }}>Date <b>{fmtDate(plan.date)}</b> · reference <b className="mono">{plan.reference}</b>{plan.location ? <> · {plan.location}</> : null}<br /><span className="muted">{plan.description}</span></p>
+        <p className="small" style={{ marginTop: 8 }}>Date <b>{fmtDate(plan.date)}</b> · reference <b className="mono">{plan.reference}</b>{plan.location ? <> · {plan.location}</> : null} · {plan.mode === 'live' ? 'live books' : 'TEST organisation'}<br /><span className="muted">{plan.description}</span></p>
         <div className="tablewrap"><table className="data">
-          <thead><tr><th>Item</th><th>Qty</th><th>Serials (you can correct them)</th></tr></thead>
+          <thead><tr><th>Item</th><th>Qty</th><th>Serials{waiting ? '' : ' (you can correct them)'}</th></tr></thead>
           <tbody>{plan.lines.map((l) => <tr key={key(l)}><td><b className="mono">{l.sku || '—'}</b><div className="small muted">{l.name}</div></td>
             <td className={l.qty < 0 ? 'err-text' : 'ok-text'}><b>{l.qty > 0 ? `+${l.qty}` : l.qty}</b></td>
-            <td><textarea rows={Math.min(4, Math.max(1, l.serials.length))} className="mono" value={edits[key(l)] ?? l.serials.join(', ')} onChange={(e) => setEdits({ ...edits, [key(l)]: e.target.value })} disabled={!can.admin(user)} /></td></tr>)}</tbody>
+            <td>{waiting ? <span className="mono">{l.serials.join(', ')}</span>
+              : <textarea rows={Math.min(4, Math.max(1, l.serials.length))} className="mono" value={edits[key(l)] ?? l.serials.join(', ')} onChange={(e) => setEdits({ ...edits, [key(l)]: e.target.value })} />}</td></tr>)}</tbody>
         </table></div>
+        {plan.request?.changed && <div className="formerror" style={{ marginTop: 8 }}>The conversion or the Zoho setting changed after it was sent for approval. Withdraw it and prepare it again.</div>}
         {plan.problems.length > 0 && <div className="formerror" style={{ marginTop: 8 }}>{plan.problems.map((p, i) => <div key={i}>{p}</div>)}</div>}
-        {plan.ok && <div className="notice" style={{ marginTop: 8 }}>All checks passed against Zoho stock.</div>}
+        {plan.ok && !plan.request?.changed && <div className="notice" style={{ marginTop: 8 }}>All checks passed against Zoho stock.</div>}
         <div className="row" style={{ marginTop: 10, alignItems: 'flex-end' }}>
           <button type="button" className="btn ghost" disabled={busy === 'plan'} onClick={preview}>{busy === 'plan' ? 'Checking…' : 'Check again'}</button>
-          {can.admin(user) ? <>
+          {!waiting && <button type="button" className={`btn ${admin ? 'ghost' : 'primary'}`} disabled={!plan.ok || busy === 'request'} onClick={() => call('request', { request: true, edits: editList() }, (r) => { setPlan(null); onChanged(r); toast('Sent for approval'); })}>{busy === 'request' ? 'Sending…' : 'Send for approval'}</button>}
+          {admin && <>
             {plan.mode === 'live' && <Field label="Type LIVE to confirm"><input type="text" value={confirmLive} onChange={(e) => setConfirmLive(e.target.value)} style={{ width: 110 }} /></Field>}
-            <button type="button" className="btn primary" disabled={!plan.ok || busy === 'post' || (plan.mode === 'live' && confirmLive !== 'LIVE')} onClick={create}>{busy === 'post' ? 'Sending…' : plan.mode === 'live' ? 'Send draft to Zoho' : 'Send draft to test organisation'}</button>
-          </> : <span className="small muted">An Admin creates the adjustment.</span>}
+            <button type="button" className="btn primary" disabled={!plan.ok || plan.request?.changed || busy === 'post' || !liveOk} onClick={approve}>{busy === 'post' ? 'Sending…' : plan.mode === 'live' ? 'Approve and send to Zoho' : 'Approve and send to test organisation'}</button>
+          </>}
         </div>
+        {waiting && <div className="row" style={{ marginTop: 10, alignItems: 'flex-end' }}>
+          <Field label={admin ? 'Reason (optional)' : 'Note (optional)'}><input type="text" value={note} onChange={(e) => setNote(e.target.value)} style={{ width: 260 }} /></Field>
+          <button type="button" className="btn ghost" disabled={busy === 'cancel'} onClick={() => call('cancel', { cancel: true, note }, (r) => { setPlan(null); setNote(''); onChanged(r); toast(admin ? 'Rejected. Nothing was sent to Zoho.' : 'Withdrawn'); })}>{admin ? 'Reject' : 'Withdraw'}</button>
+        </div>}
       </>}
     </section>
   );

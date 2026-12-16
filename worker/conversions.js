@@ -322,7 +322,7 @@ export const conversionMethods = {
         const v = this.convView(c);
         return {
           id: c.id, conv_no: c.conv_no, done_date: c.done_date, types: v.types, status: c.status, email_sent_at: c.email_sent_at, email_count: c.email_count,
-          zoho_adj_status: c.zoho_adj_status || null, zoho_adj_mode: c.zoho_adj_mode || null,
+          zoho_adj_status: c.zoho_adj_status || null, zoho_adj_mode: c.zoho_adj_mode || null, zoho_req_at: c.zoho_req_at || null,
           ack_ref: c.ack_ref, created_by: c.created_by, printers: v.printers.length,
           serials: v.printers.map((p) => p.printer_sn), models: [...new Set(v.printers.map((p) => `${p.model_from}${p.model_to ? ` → ${p.model_to}` : ''}`))],
           vendors: [...new Set(v.printers.map((p) => p.vendor_name).filter(Boolean))], customers: [...new Set(v.printers.map((p) => p.customer_name).filter(Boolean))],

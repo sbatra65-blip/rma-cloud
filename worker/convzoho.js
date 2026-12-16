@@ -1,21 +1,25 @@
 // Write a printer conversion back to Zoho as an Inventory Adjustment (mixed into the Company Durable Object).
 // Same shape as the adjustments done by hand ("PRINTER CONVERTED"):
 //   old model −1 / new model +1 with the printer serial; part fitted −1 with its serial; part removed +1 with its serial.
-// Safety: off by default; "test" posts to a separate test organisation; a preview with stock checks comes first;
+// Approval happens in TrackMyRMA (Zoho Books has no approval step for adjustments): staff prepare the adjustment,
+// it waits as "Waiting for approval", and only an Admin's Approve sends it to Zoho.
+// Safety: off by default; "test" posts to a separate test organisation; stock is re-checked at approval;
 // only one adjustment per conversion. Nothing in Zoho is ever deleted or changed afterwards from here.
 import { useZohoDev } from './zoho.js';
 
 const err = (status, message, extra) => Object.assign(new Error(message), { status, extra });
 const snUp = (s) => String(s || '').trim().toUpperCase();
 const MODES = ['off', 'test', 'live'];
+// What was approved: item, quantity and serials of every line (used to spot changes after the request).
+const sig = (plan) => plan.lines.map((l) => [l.liveItemId, l.qty, [...l.serials].sort()]);
 
 export function migrateConvZoho(sql) {
   const have = sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'conversions'").toArray().length;
   if (!have) return;
   const cols = sql.exec('PRAGMA table_info(conversions)').toArray().map((c) => c.name);
-  for (const c of ['zoho_adj_id', 'zoho_adj_ref', 'zoho_adj_org', 'zoho_adj_mode', 'zoho_adj_by', 'zoho_adj_status']) if (!cols.includes(c)) sql.exec(`ALTER TABLE conversions ADD COLUMN ${c} TEXT`);
+  for (const c of ['zoho_adj_id', 'zoho_adj_ref', 'zoho_adj_org', 'zoho_adj_mode', 'zoho_adj_by', 'zoho_adj_status', 'zoho_req_by', 'zoho_req_lines', 'zoho_req_edits', 'zoho_req_mode', 'zoho_rej_by', 'zoho_rej_note']) if (!cols.includes(c)) sql.exec(`ALTER TABLE conversions ADD COLUMN ${c} TEXT`);
   if (!cols.includes('zoho_adj_at')) sql.exec('ALTER TABLE conversions ADD COLUMN zoho_adj_at INTEGER');
-  if (!cols.includes('finished_at')) sql.exec('ALTER TABLE conversions ADD COLUMN finished_at INTEGER');
+  for (const c of ['finished_at', 'zoho_req_at', 'zoho_rej_at']) if (!cols.includes(c)) sql.exec(`ALTER TABLE conversions ADD COLUMN ${c} INTEGER`);
 }
 
 export const convZohoMethods = {
@@ -57,6 +61,7 @@ export const convZohoMethods = {
     this.convReady(); migrateConvZoho(this.sql);
     const c = this.convRow(id);
     if (c.zoho_adj_id) throw err(409, `Already written to Zoho (${c.zoho_adj_ref || c.zoho_adj_id}, ${c.zoho_adj_mode}).`);
+    if (!Array.isArray(edits) && c.zoho_req_edits) { try { edits = JSON.parse(c.zoho_req_edits); } catch { edits = []; } }
     const { z, w } = await this.zwbZoho();
     const printers = this.all('SELECT * FROM conversion_printers WHERE conversion_id = ? ORDER BY seq', c.id);
     const problems = [];
@@ -120,17 +125,54 @@ export const convZohoMethods = {
     const customers = [...new Set(printers.map((p) => p.customer_name).filter(Boolean))].join(', ');
     const description = `${c.conv_no}: ${models}, ${printers.length} pc${printers.length === 1 ? '' : 's'}${customers ? ` for ${customers}` : ''}. Written by TrackMyRMA.`.slice(0, 500);
     list = list.sort((a, b) => (a.sign === b.sign ? 0 : a.sign === 'out' ? -1 : 1));
-    return {
+    const out = {
       mode: w.mode, org: w.mode === 'test' ? w.testOrg : String(this.settings().zoho_org_id || ''), location: w.locationName || null,
       date: c.done_date, reason: 'PRINTER CONVERTED', reference: c.conv_no, description,
       lines: list.map((l) => ({ liveItemId: l.liveItemId, itemId: l.itemId, sku: l.sku, name: l.name, qty: l.qty, sign: l.sign, serials: l.serials })),
       problems, ok: problems.length === 0,
     };
+    if (c.zoho_req_at) {
+      out.request = { at: c.zoho_req_at, by: c.zoho_req_by, mode: c.zoho_req_mode, changed: c.zoho_req_mode !== out.mode || JSON.stringify(sig(out)) !== c.zoho_req_lines };
+    }
+    return out;
   },
 
-  // Posts the adjustment after the preview, only if every check passed. One per conversion.
-  async convZohoPost(user, { id, edits, confirm }) {
+  // Staff send the checked adjustment for approval. Nothing goes to Zoho yet.
+  async convZohoRequest(user, { id, edits }) {
     const plan = await this.convZohoPlan(user, { id, edits });
+    if (!plan.ok) throw err(422, `Fix these first: ${plan.problems.join(' ')}`);
+    const c = this.convRow(id);
+    this.sql.exec(`UPDATE conversions SET zoho_req_at = ?, zoho_req_by = ?, zoho_req_lines = ?, zoho_req_edits = ?, zoho_req_mode = ?,
+      zoho_rej_at = NULL, zoho_rej_by = NULL, zoho_rej_note = NULL WHERE id = ?`,
+    Date.now(), user.name, JSON.stringify(sig(plan)), JSON.stringify(Array.isArray(edits) ? edits : []), plan.mode, c.id);
+    this.audit(user, 'zoho_request', 'conversion', c.id, { conv_no: c.conv_no, mode: plan.mode, lines: plan.lines.length });
+    return this.convGet(user, { id: c.id });
+  },
+
+  // Withdraw (anyone who can edit) or reject (Admin) a waiting request. Nothing in Zoho is touched.
+  convZohoCancel(user, { id, note }) {
+    this.convReady(); migrateConvZoho(this.sql);
+    const c = this.convRow(id);
+    if (!c.zoho_req_at) throw err(422, 'Nothing is waiting for approval.');
+    const n = String(note || '').trim().slice(0, 300);
+    this.sql.exec(`UPDATE conversions SET zoho_req_at = NULL, zoho_req_by = NULL, zoho_req_lines = NULL, zoho_req_edits = NULL, zoho_req_mode = NULL,
+      zoho_rej_at = ?, zoho_rej_by = ?, zoho_rej_note = ? WHERE id = ?`, Date.now(), user.name, n || null, c.id);
+    this.audit(user, 'zoho_request_cancel', 'conversion', c.id, { conv_no: c.conv_no, note: n || null });
+    return this.convGet(user, { id: c.id });
+  },
+
+  // Admin approval: re-checks Zoho stock and sends the adjustment. One per conversion.
+  async convZohoPost(user, { id, edits, confirm }) {
+    this.convReady(); migrateConvZoho(this.sql);
+    const c0 = this.convRow(id);
+    let useEdits = edits;
+    if (c0.zoho_req_at) {
+      try { useEdits = JSON.parse(c0.zoho_req_edits || '[]'); } catch { useEdits = []; }
+    }
+    const plan = await this.convZohoPlan(user, { id, edits: useEdits });
+    if (c0.zoho_req_at && (c0.zoho_req_mode !== plan.mode || JSON.stringify(sig(plan)) !== c0.zoho_req_lines)) {
+      throw err(409, 'The conversion or the Zoho setting changed after it was sent for approval. Withdraw it and send it again.');
+    }
     if (!plan.ok) throw err(422, `Fix these first: ${plan.problems.join(' ')}`, { plan });
     if (plan.mode === 'live' && confirm !== 'LIVE') throw err(422, 'Type LIVE to confirm writing to your live Zoho books.');
     const c = this.convRow(id);
@@ -141,6 +183,7 @@ export const convZohoMethods = {
     });
     this.sql.exec('UPDATE conversions SET zoho_adj_id = ?, zoho_adj_ref = ?, zoho_adj_org = ?, zoho_adj_mode = ?, zoho_adj_at = ?, zoho_adj_by = ?, zoho_adj_status = ? WHERE id = ?',
       r.id, r.ref, plan.org, plan.mode, Date.now(), user.name, r.status || 'unknown', c.id);
+    this.sql.exec('UPDATE conversions SET zoho_req_edits = NULL WHERE id = ?', c.id);
     this.audit(user, 'zoho_adjustment', 'conversion', c.id, { conv_no: c.conv_no, mode: plan.mode, org: plan.org, zoho_id: r.id, status: r.status, lines: plan.lines.length });
     this.convFinishCheck(c.id);
     return { ...this.convGet(user, { id: c.id }), adjustment: { id: r.id, ref: r.ref, mode: plan.mode, status: r.status } };
