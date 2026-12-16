@@ -1614,7 +1614,7 @@ async function runReminders(env, appUrl) {
       for (const p of people) {
         if (seen.has(p.email)) continue;
         seen.add(p.email);
-        const r = await sendMail(env, { to: p.email, ...reminderEmail({ appName, appUrl, companyName: c.name, items, recipientName: p.name }) });
+        const r = await companyMail(env, c.companyId, { to: p.email, ...reminderEmail({ appName, appUrl, companyName: c.name, items, recipientName: p.name }) }, { companyName: c.name });
         anyOk = anyOk || r.ok;
         row.staff.push({ to: p.email, ok: r.ok, error: r.error });
       }

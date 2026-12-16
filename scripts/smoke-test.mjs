@@ -409,6 +409,8 @@ ok(r.data.to === 'oem@tsc.example, service@partner.example' && r.data.cc === 'bo
     ok(r.status === 200 && r.data.mode === 'own' && r.data.hasPassword === true && !JSON.stringify(r.data).includes('wrong-pass'), 'own mailbox saved; password never sent back', JSON.stringify(r.data));
     r = await owner('POST', '/api/settings/mail-sender/test');
     ok(r.status === 502 && /did not accept the login/.test(r.data.error), 'wrong app password: clear message', JSON.stringify(r.data));
+    r = await owner('PUT', '/api/settings/mail-sender', { mode: 'own', provider: 'other', host: 'localhost', port: 2526, security: 'none', username: 'jagdish@demo.example', fromName: 'Sharma Printer Care', fallback: false });
+    ok(r.status === 422 && /app password of jagdish@demo.example/.test(r.data.fields?.password || ''), 'new sending mailbox needs its own app password', JSON.stringify(r.data));
     r = await owner('GET', '/api/settings/mail-sender');
     ok(r.data.lastTest && r.data.lastTest.ok === false, 'failed test remembered');
     r = await owner('PUT', '/api/settings/mail-sender', { mode: 'own', provider: 'other', host: 'localhost', port: 2526, security: 'none', username: 'service@demo.example', password: 'good-app-pass', fromName: 'Sharma Printer Care', fallback: false });
@@ -1048,7 +1050,8 @@ console.log('Reminders and OEM chasers');
       r = await owner('PUT', '/api/settings/mail-sender', { mode: 'own', provider: 'other', host: 'localhost', port: 2527, security: 'none', username: 'service@demo.example', password: 'good-app-pass', fromName: 'Infinite Solutions', fallback: false });
       await fetch(`${BASE}/__scheduled?cron=30+3+*+*+*`);
       let m = [];
-      for (let i = 0; i < 40 && !m.length; i++) { await new Promise((x) => setTimeout(x, 500)); m = JSON.parse(readFileSync(OUT, 'utf8')); }
+      for (let i = 0; i < 40 && !m.some((x) => /Subject: Reminder:/.test(x.raw)); i++) { await new Promise((x) => setTimeout(x, 500)); m = JSON.parse(readFileSync(OUT, 'utf8')); }
+      ok(m.some((x) => /need attention/.test(x.raw) && x.from === 'service@demo.example'), 'staff reminder also sent through the company mailbox');
       const ch = m.find((x) => /Subject: Reminder: 1 RMA pending/.test(x.raw));
       ok(ch && ch.rcpt.includes('tsc_rma@tscprinters.com') && ch.rcpt.includes('boss@demo.example') && /CH-RMA-1/.test(Buffer.from((ch.raw.split('Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n')[1] || '').split('\r\n--')[0].replace(/\s/g, ''), 'base64').toString()),
         'chaser sent to the OEM (with Always Bcc) through own mailbox, lists the OEM RMA', m.map((x) => x.raw.slice(0, 200)));

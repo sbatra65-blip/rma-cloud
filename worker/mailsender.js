@@ -56,6 +56,7 @@ export const mailSenderMethods = {
     const pass = typeof b.password === 'string' ? (b.provider === 'gmail' ? b.password.replace(/\s+/g, '') : b.password.trim()) : '';
     const hasOld = !!this.one("SELECT 1 AS x FROM meta WHERE key = 'mail:pass'");
     if (!pass && !hasOld) f.password = 'Enter the app password';
+    if (!pass && hasOld && old.username && old.username.toLowerCase() !== username.toLowerCase()) f.password = `Enter the app password of ${username} (the saved one belongs to ${old.username})`;
     if (pass.length > 200) f.password = 'That password is too long';
     if (Object.keys(f).length) throw new ValidationError(f);
     const cfg = {

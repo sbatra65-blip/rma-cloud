@@ -619,7 +619,7 @@ function MailSenderPanel({ user }) {
   return (
     <section className="panel" id="email-sending" style={{ marginTop: 16 }}>
       <h2>Email sending</h2>
-      <p className="muted small">How emails to OEMs and customers go out (OEM emails, conversion emails and customer status emails). Login and password-reset emails always come from TrackMyRMA.</p>
+      <p className="muted small">Which mailbox TrackMyRMA sends from: OEM emails, conversion emails, customer status emails, OEM reminders and staff reminders. This is separate from how anyone logs in to TrackMyRMA. Login, invite, password-reset and backup emails always come from TrackMyRMA.</p>
       <div className="stack" role="radiogroup" aria-label="Send emails with">
         <label className="check"><input type="radio" name="mailmode" checked={!own} onChange={() => setF({ ...f, mode: 'app' })} />
           <span><b>TrackMyRMA</b> - emails show "{user.company?.name || 'Your company'} via TrackMyRMA", replies come to your company email</span></label>
@@ -630,12 +630,12 @@ function MailSenderPanel({ user }) {
         <form className="fields" style={{ marginTop: 12 }} onSubmit={(e) => { e.preventDefault(); save('own'); }}>
           <Field label="Email provider" className="wide"><select value={f.provider} onChange={pickProvider}>{MAIL_PROVIDERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></Field>
           <p className="wide muted small" style={{ margin: 0 }}>{prov.help}</p>
-          <Field label="Email address (login)" required error={errors.username}><input type="email" value={f.username} onChange={set('username')} autoComplete="off" placeholder="you@yourcompany.com" /></Field>
-          <Field label="App password" required={!data.hasPassword} error={errors.password} hint={data.hasPassword ? 'Saved (encrypted). Leave blank to keep it.' : 'Stored encrypted. Never shown again.'}>
+          <Field label="Sending mailbox" required error={errors.username} hint="The email account emails go out from (not your TrackMyRMA login)."><input type="email" value={f.username} onChange={set('username')} autoComplete="off" placeholder="rma@yourcompany.com" /></Field>
+          <Field label="App password of the sending mailbox" required={!data.hasPassword} error={errors.password} hint={data.hasPassword ? 'Saved (encrypted). Leave blank to keep it. If you change the sending mailbox, enter its own app password.' : 'Made in that mailbox\'s own account. Stored encrypted, never shown again.'}>
             <input type="password" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder={data.hasPassword ? '•••••••• saved' : ''} />
           </Field>
           <Field label="Name shown to recipients" error={errors.fromName}><input type="text" value={f.fromName} onChange={set('fromName')} maxLength={80} /></Field>
-          <Field label="Send from address" error={errors.fromEmail} hint="Usually the same as the login. Use another only if it is set up as an alias in your account."><input type="email" value={f.fromEmail} onChange={set('fromEmail')} placeholder={f.username || 'same as login'} /></Field>
+          <Field label="Send from address" error={errors.fromEmail} hint="Leave empty to use the sending mailbox. Another address works only if it is an alias of that same mailbox."><input type="email" value={f.fromEmail} onChange={set('fromEmail')} placeholder={f.username || 'same as sending mailbox'} /></Field>
           <details className="wide"><summary className="small">Server settings</summary>
             <div className="fields" style={{ marginTop: 8 }}>
               <Field label="Outgoing (SMTP) server" error={errors.host}><input type="text" value={f.host} onChange={(e) => setF({ ...f, host: e.target.value, provider: 'other' })} placeholder="smtp.example.com" /></Field>
