@@ -277,7 +277,7 @@ function ZohoSettings({ s0, reloadBoot }) {
       <div className="spread"><h2>Zoho Books</h2><span className={`pill ${st.connected ? 'ok' : 'warn'}`}>{st.connected ? 'Connected' : 'Not connected'}</span></div>
       <p className="muted small">Used to load sales invoices and OEM POs for care packs, to create delivery challans, and to pick models, parts and serial numbers from Zoho stock in Conversions. Each company connects its own Zoho organisation.
         In <a href="https://api-console.zoho.com" target="_blank" rel="noreferrer">api-console.zoho.com</a> create a <b>Self Client</b>, copy its Client ID and Secret here, then generate a grant code with scope
-        <code className="mono"> ZohoBooks.invoices.READ,ZohoBooks.purchaseorders.READ,ZohoBooks.contacts.READ,ZohoBooks.deliverychallans.CREATE,ZohoBooks.settings.READ,ZohoBooks.items.READ,ZohoInventory.items.READ</code> and paste it below.</p>
+        <code className="mono"> ZohoBooks.invoices.READ,ZohoBooks.purchaseorders.READ,ZohoBooks.contacts.READ,ZohoBooks.deliverychallans.CREATE,ZohoBooks.settings.READ,ZohoBooks.items.READ,ZohoInventory.items.READ,ZohoInventory.settings.READ,ZohoInventory.inventoryadjustments.CREATE,ZohoInventory.inventoryadjustments.READ</code> and paste it below.</p>
       {msg && <div className={msg.ok ? 'notice' : 'formerror'} style={{ marginTop: 10 }}>{msg.text}</div>}
       <form className="fields" style={{ marginTop: 12 }} onSubmit={(e) => { e.preventDefault(); act('save', () => post('/api/settings/zoho', f)).then((r) => { if (r) { toast('Zoho details saved'); setF({ ...f, client_secret: '' }); } }); }}>
         <Field label="Data centre"><select value={f.dc} onChange={set('dc')}>{[['in', 'India (.in)'], ['com', 'US (.com)'], ['eu', 'Europe (.eu)'], ['au', 'Australia (.com.au)'], ['jp', 'Japan (.jp)'], ['ca', 'Canada (.ca)'], ['sa', 'Saudi (.sa)']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
@@ -294,7 +294,47 @@ function ZohoSettings({ s0, reloadBoot }) {
         <button type="button" className="btn ghost small" disabled={!st.connected || busy === 'test'} onClick={() => act('test', () => post('/api/settings/zoho/test'))}>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>
         {(st.connected || st.secret) && <button type="button" className="btn danger small" disabled={busy === 'dis'} onClick={() => { if (confirm('Disconnect Zoho Books for this company? The saved secret and token are deleted.')) act('dis', () => del('/api/settings/zoho')); }}>Disconnect</button>}
       </div>
+      {st.connected && <ZohoWritebackPanel />}
     </section>
+  );
+}
+
+// Write conversions to Zoho as inventory adjustments: Off / Test organisation / Live books.
+function ZohoWritebackPanel() {
+  const toast = useToast();
+  const [w, setW] = useState(null);
+  const [locs, setLocs] = useState(null);
+  const [busy, setBusy] = useState('');
+  useEffect(() => { get('/api/settings/zoho-writeback').then(setW).catch(() => setW({ mode: 'off', testOrg: '', locationId: '', locationName: '' })); }, []);
+  if (!w) return null;
+  const set = (k) => (e) => setW({ ...w, [k]: e.target.value });
+  async function loadLocs() {
+    setBusy('locs');
+    try { const r = await post('/api/settings/zoho-writeback/locations', { mode: w.mode, testOrg: w.testOrg }); setLocs(r.locations); if (!r.locations.length) toast('No locations found in that organisation. Leave it blank.'); }
+    catch (e) { toast(e.message, true); } finally { setBusy(''); }
+  }
+  async function save() {
+    setBusy('save');
+    try { setW(await api('PUT', '/api/settings/zoho-writeback', w)); toast('Saved'); } catch (e) { toast(e.message, true); } finally { setBusy(''); }
+  }
+  return (
+    <div style={{ marginTop: 18, borderTop: '1px solid var(--line)', paddingTop: 14 }}>
+      <h3 className="subhead">Write conversions to Zoho</h3>
+      <p className="muted small">Creates one inventory adjustment (reason PRINTER CONVERTED) per conversion: old model out and new model in with the printer serial, part fitted out and part removed in with their serials.
+        You see every line and a stock check first. Start with <b>Test</b> on a test copy of your organisation; the items there must have the same SKUs. TrackMyRMA never edits or deletes an adjustment once created.</p>
+      <div className="fields" style={{ marginTop: 10 }}>
+        <Field label="Mode"><select value={w.mode} onChange={(e) => { setLocs(null); setW({ ...w, mode: e.target.value, locationId: '', locationName: '' }); }}>
+          <option value="off">Off</option><option value="test">Test organisation</option><option value="live">Live books</option></select></Field>
+        {w.mode === 'test' && <Field label="Test organisation ID"><input type="text" inputMode="numeric" value={w.testOrg} onChange={set('testOrg')} /></Field>}
+        {w.mode !== 'off' && <Field label="Warehouse / location" hint={w.locationName || 'Blank = Zoho default'}>
+          {locs ? <select value={w.locationId} onChange={(e) => { const l = locs.find((x) => x.id === e.target.value); setW({ ...w, locationId: e.target.value, locationName: l?.name || '' }); }}>
+            <option value="">Zoho default</option>{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
+            : <button type="button" className="btn ghost small" disabled={busy === 'locs' || (w.mode === 'test' && !w.testOrg)} onClick={loadLocs}>{busy === 'locs' ? 'Loading…' : 'Load locations'}</button>}
+        </Field>}
+      </div>
+      {w.mode !== 'off' && <div className="notice" style={{ marginTop: 8 }}>Turn on approval for inventory adjustments in that Zoho organisation's settings, so adjustments from TrackMyRMA arrive as drafts and stock changes only when you approve them in Zoho. If approval is off, Zoho changes stock at once; TrackMyRMA tells you when that happens.{w.mode === 'live' ? ' Live: every send still needs the preview and typing LIVE.' : ''}</div>}
+      <div className="row" style={{ marginTop: 10 }}><button type="button" className="btn primary small" disabled={busy === 'save'} onClick={save}>{busy === 'save' ? 'Saving…' : 'Save'}</button></div>
+    </div>
   );
 }
 

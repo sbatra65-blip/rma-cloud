@@ -22,6 +22,7 @@ async function tokenPost(accounts, form) {
 
 // Local tests only: point every Zoho call at a stand-in server.
 export function useZohoDev(base) { if (base) DCS.local = [base, base]; }
+const writeScopeHelp = 'The Zoho connection is missing permission to create inventory adjustments. Company settings → Zoho Books: generate a NEW grant code with the scope shown there (it now includes ZohoInventory.inventoryadjustments.CREATE) and click Connect again.';
 const scopeHelp = 'The Zoho connection is missing permission to read items and serial numbers. Company settings → Zoho Books: generate a NEW grant code with the scope shown there (it now includes ZohoBooks.items.READ and ZohoInventory.items.READ) and click Connect again.';
 
 export class Zoho {
@@ -99,6 +100,64 @@ export class Zoho {
       throw zerr(502, `Zoho Inventory said: ${data.message || `HTTP ${res.status}`}${data.code ? ` (code ${data.code})` : ''}`);
     }
     return data;
+  }
+
+  // The same sign-in, pointed at another organisation (e.g. a test copy of the books).
+  forOrg(orgId) {
+    const z = Object.create(Zoho.prototype);
+    Object.assign(z, this, { orgId: String(orgId) });
+    return z;
+  }
+
+  async callInventoryWrite(method, path, body, retried = false) {
+    const url = new URL(`${this.api}/inventory/v1/${path}`);
+    url.searchParams.set('organization_id', this.orgId);
+    const res = await fetch(url, {
+      method, headers: { Authorization: `Zoho-oauthtoken ${await this.token(retried)}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (res.status === 401 && !retried) {
+      const b = await res.clone().json().catch(() => ({}));
+      if (/scope/i.test(String(b.message || ''))) throw zerr(403, writeScopeHelp);
+      this.cache.set(null);
+      return this.callInventoryWrite(method, path, body, true);
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || (data.code && data.code !== 0)) {
+      if (/scope|not authori[sz]ed|permission/i.test(String(data.message || '')) || res.status === 401 || res.status === 403) throw zerr(403, writeScopeHelp);
+      throw zerr(502, `Zoho said: ${data.message || `HTTP ${res.status}`}${data.code ? ` (code ${data.code})` : ''}`);
+    }
+    return data;
+  }
+
+  // Warehouses / locations of the organisation.
+  async locations() {
+    const d = await this.callInventory('locations');
+    return (d.locations || []).filter((l) => l.status !== 'inactive').map((l) => ({ id: str(l.location_id), name: str(l.location_name) || '' }));
+  }
+
+  // Creates a quantity adjustment; returns { id, ref }.
+  async createAdjustment({ date, reason, description, reference, locationId, lines }) {
+    const body = {
+      date, reason, description, reference_number: reference, adjustment_type: 'quantity',
+      ...(locationId ? { location_id: locationId } : {}),
+      line_items: lines.map((l) => ({ item_id: l.itemId, quantity_adjusted: l.qty, serial_numbers: l.serials, ...(locationId ? { location_id: locationId } : {}) })),
+    };
+    const d = await this.callInventoryWrite('POST', 'inventoryadjustments', body);
+    const a = d.inventory_adjustment || {};
+    return { id: str(a.inventory_adjustment_id), ref: str(a.reference_number) || reference, status: String(a.status || '').toLowerCase() || null };
+  }
+
+  // One adjustment's status (draft / pending_approval / adjusted / rejected ...). null = no longer in Zoho.
+  async adjustmentStatus(id) {
+    try {
+      const d = await this.callInventory(`inventoryadjustments/${encodeURIComponent(id)}`);
+      const a = d.inventory_adjustment || {};
+      return { status: String(a.status || '').toLowerCase() || 'unknown', ref: str(a.reference_number) };
+    } catch (e) {
+      if (/not exist|not found|invalid.*id|HTTP 404/i.test(String(e.message))) return null;
+      if (e.status === 403) throw zerr(403, 'The Zoho connection cannot read inventory adjustments yet. Company settings → Zoho Books: generate a NEW grant code with the scope shown there (it now includes ZohoInventory.inventoryadjustments.READ) and click Connect again.');
+      throw e;
+    }
   }
 
   // Items whose name or SKU matches the text (for picking part codes).

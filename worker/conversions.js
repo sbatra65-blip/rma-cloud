@@ -322,6 +322,7 @@ export const conversionMethods = {
         const v = this.convView(c);
         return {
           id: c.id, conv_no: c.conv_no, done_date: c.done_date, types: v.types, status: c.status, email_sent_at: c.email_sent_at, email_count: c.email_count,
+          zoho_adj_status: c.zoho_adj_status || null, zoho_adj_mode: c.zoho_adj_mode || null,
           ack_ref: c.ack_ref, created_by: c.created_by, printers: v.printers.length,
           serials: v.printers.map((p) => p.printer_sn), models: [...new Set(v.printers.map((p) => `${p.model_from}${p.model_to ? ` → ${p.model_to}` : ''}`))],
           vendors: [...new Set(v.printers.map((p) => p.vendor_name).filter(Boolean))], customers: [...new Set(v.printers.map((p) => p.customer_name).filter(Boolean))],
@@ -331,6 +332,7 @@ export const conversionMethods = {
   },
   convDelete(user, { id }) {
     const c = this.convRow(id);
+    if (c.zoho_adj_id) throw Object.assign(new Error(`${c.conv_no} is written to Zoho (adjustment ${c.zoho_adj_ref || c.zoho_adj_id}), so it is kept as the record of that stock change.`), { status: 409 });
     this.sql.exec('DELETE FROM conversion_parts WHERE conversion_id = ?', c.id);
     this.sql.exec('DELETE FROM conversion_printers WHERE conversion_id = ?', c.id);
     this.sql.exec('DELETE FROM conversions WHERE id = ?', c.id);
@@ -366,6 +368,8 @@ export const conversionMethods = {
       to: last?.email_to || '', cc: last?.email_cc || '', subject, intro,
       closing: sign || `with Warm Regards\n${user.name}${company ? `\n${company}` : ''}`,
       lastTo: !!last, fileName: `${c.conv_no}.xlsx`, replyTo: this.settings().company_email || user.email || null,
+      // Sent from the company sending mailbox (e.g. jagdish@); replies go to that same mailbox.
+      from: (() => { const m = this.mailSenderGet(); return m.mode === 'own' && m.fromEmail ? m.fromEmail : null; })(),
       bcc: String(this.settings().oem_rma_email_bcc || '').split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean),
     };
   },
@@ -411,10 +415,11 @@ export const conversionMethods = {
     const c = this.convRow(id);
     const now = Date.now();
     this.sql.exec(`UPDATE conversions SET email_to = ?, email_cc = ?, email_subject = ?, email_sent_at = ?, email_sent_by = ?, email_how = ?, email_count = email_count + 1,
-      status = CASE WHEN status = 'CLOSED' THEN status ELSE 'SENT' END, updated_at = ?, updated_by = ? WHERE id = ?`,
+      status = CASE WHEN status IN ('CLOSED', 'FINISHED') THEN status ELSE 'SENT' END, updated_at = ?, updated_by = ? WHERE id = ?`,
     String(to || '').slice(0, 1000), String(cc || '').slice(0, 1000), String(subject || '').slice(0, 300), now, user.name, how === 'own' ? 'own' : 'app', now, user.name, c.id);
     if (closing) this.sql.exec('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', `conv_sign:${user.userId || user.email || user.name}`, String(closing).slice(0, 1000));
     this.audit(user, 'email', 'conversion', c.id, { conv_no: c.conv_no, how: how === 'own' ? 'own mailbox' : 'app', to, cc });
+    this.convFinishCheck(c.id);
     return this.convGet(user, { id: c.id });
   },
 

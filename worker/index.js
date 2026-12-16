@@ -131,7 +131,7 @@ async function ccall(env, user, method, args) {
 // (Company settings > Email sending), otherwise through TrackMyRMA's sender. If the own mailbox fails and the company
 // allows it, the email still goes out through TrackMyRMA's sender. Returns { ok, error, via: 'own' | 'app', warning }.
 const htmlEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-async function companyMail(env, companyId, msg, { companyName } = {}) {
+async function companyMail(env, companyId, msg, { companyName, noFallback = false } = {}) {
   let cfg = { mode: 'app' };
   try { cfg = (await company(env, companyId).internalCall('mailSenderSecret', {})).data || cfg; } catch (e) { console.error('mail cfg', e); }
   const record = (r) => company(env, companyId).internalCall('mailSenderResult', r).catch(() => {});
@@ -142,7 +142,7 @@ async function companyMail(env, companyId, msg, { companyName } = {}) {
       subject: msg.subject, html: msg.html, text: msg.text || htmlToText(msg.html), attachments: msg.attachments || [],
     });
     if (r.ok) { await record({ ok: true, via: 'own', to: toText }); return { ...r, via: 'own' }; }
-    if (!cfg.fallback) { await record({ ok: false, error: r.error, via: 'own', to: toText }); return { ...r, via: 'own' }; }
+    if (!cfg.fallback || noFallback) { await record({ ok: false, error: r.error, via: 'own', to: toText }); return { ...r, via: 'own' }; }
     const f = await sendMail(env, { ...msg, fromName: msg.fromName || cfg.fromName || companyName });
     await record({ ok: f.ok, error: `Your email account failed (${r.error}). ${f.ok ? 'Sent through TrackMyRMA instead.' : `TrackMyRMA's sender also failed: ${f.error}`}`, via: 'app', to: toText });
     return { ...f, via: 'app', warning: f.ok ? `Sent through TrackMyRMA because your email account failed: ${r.error}` : undefined };
@@ -798,6 +798,11 @@ async function handle(request, env, ctx) {
     // Zoho lookups for the conversion form (read only): items by name/SKU, then that item's serials in stock.
     if (path === '/api/conversions/zoho/items' && method === 'GET') return respond(await ccall(env, user, 'convZohoItems', { q: q.q }));
     if (path === '/api/conversions/zoho/serials' && method === 'GET') return respond(await ccall(env, user, 'convZohoSerials', { itemId: q.item }));
+    m = path.match(/^\/api\/conversions\/(\d{1,12})\/zoho-adjustment$/);
+    if (m && method === 'POST') {
+      const b = await body(request);
+      return respond(await ccall(env, user, b.refresh ? 'convZohoRefresh' : b.post ? 'convZohoPost' : 'convZohoPlan', { id: m[1], edits: b.edits, confirm: b.confirm }));
+    }
     if (path === '/api/conversions/check' && method === 'POST') return respond(await ccall(env, user, 'convCheck', await body(request)));
     if (path === '/api/conversions/vendors' && method === 'POST') return respond(await ccall(env, user, 'convVendorAdd', await body(request)));
     m = path.match(/^\/api\/conversions\/(\d{1,12})$/);
@@ -826,7 +831,8 @@ async function handle(request, env, ctx) {
         const defs = await ccall(env, user, 'convEmailDefaults', { id: m[1] });
         const attachments = typeof b.excelBase64 === 'string' && b.excelBase64.length > 100 ? [{ filename: `${built.conv_no}.xlsx`, content: b.excelBase64 }] : undefined;
         const bcc = (defs.bcc || []).filter((e) => ![...to, ...cc].some((x) => x.toLowerCase() === e.toLowerCase()));
-        const sent = await companyMail(env, user.companyId, { to, cc, bcc, replyTo: defs.replyTo || user.email, subject, html: built.html, text: built.text, attachments, fromName: user.companyName }, { companyName: user.companyName });
+        // From the company sending mailbox (jagdish@ etc.); replies go back to it. If that mailbox fails, nothing is sent (no silent switch to TrackMyRMA's address).
+        const sent = await companyMail(env, user.companyId, { to, cc, bcc, replyTo: defs.from || defs.replyTo || user.email, subject, html: built.html, text: built.text, attachments, fromName: user.companyName }, { companyName: user.companyName, noFallback: true });
         if (!sent.ok) return respond({ error: sent.error }, 502);
         sentInfo = sent;
       }
@@ -927,6 +933,9 @@ async function handle(request, env, ctx) {
   if (path === '/api/settings/zoho' && method === 'POST') return respond(await ccall(env, user, 'zohoSaveConfig', await body(request)));
   if (path === '/api/settings/zoho' && method === 'DELETE') return respond(await ccall(env, user, 'zohoDisconnect'));
   if (path === '/api/settings/zoho/connect' && method === 'POST') return respond(await ccall(env, user, 'zohoConnect', await body(request)));
+  if (path === '/api/settings/zoho-writeback' && method === 'GET') return respond(await ccall(env, user, 'zwbSettings'));
+  if (path === '/api/settings/zoho-writeback' && method === 'PUT') return respond(await ccall(env, user, 'zwbSave', await body(request)));
+  if (path === '/api/settings/zoho-writeback/locations' && method === 'POST') return respond(await ccall(env, user, 'zwbLocations', await body(request)));
   if (path === '/api/settings/zoho/test' && method === 'POST') return respond(await ccall(env, user, 'zohoTest'));
 
   // What the next reminder run would send (staff list, stuck RMAs, OEM chasers). Nothing is sent.

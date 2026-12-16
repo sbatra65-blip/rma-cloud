@@ -11,7 +11,14 @@ import { Suggest } from './RmaForm.jsx';
 const TYPES = ['Model change', 'Resolution change', 'RFID added', 'RFID removed', 'Part replaced', 'Part added', 'Part removed', 'Other'];
 const PARTS = ['Print head', 'RFID module', 'Main board', 'Power supply', 'Platen roller', 'Cutter', 'Peeler', 'Front panel', 'Other'];
 const ACTIONS = [['REPLACED', 'Replaced'], ['ADDED', 'Added'], ['REMOVED', 'Removed']];
-const STATUS = { DONE: ['Done — email not sent', 'warn'], SENT: ['Email sent', 'ok'], CLOSED: ['Closed', ''] };
+const STATUS = { DONE: ['Done — email not sent', 'warn'], SENT: ['Email sent', 'ok'], FINISHED: ['Finished', 'ok'], CLOSED: ['Closed', ''] };
+const ZSTATUS = { draft: ['Draft in Zoho', 'warn'], pending_approval: ['Waiting for approval in Zoho', 'warn'], approved: ['Approved in Zoho', 'warn'], adjusted: ['Adjusted in Zoho', 'ok'], rejected: ['Rejected in Zoho', 'bad'] };
+const zLabel = (s) => ZSTATUS[s] || [s ? `Zoho: ${s}` : 'Zoho status unknown', 'warn'];
+// What is still needed before a conversion is Finished (email sent + adjusted in the live Zoho books).
+const missing = (c) => (c.status === 'CLOSED' || c.status === 'FINISHED' ? [] : [
+  ...(c.email_sent_at ? [] : ['email']),
+  ...(c.zoho_adj_status === 'adjusted' && c.zoho_adj_mode === 'live' ? [] : [c.zoho_adj_status && c.zoho_adj_mode === 'live' ? 'Zoho approval' : 'Zoho']),
+]);
 let seq = 0;
 const key = () => `k${++seq}`;
 const noItem = { id: '', sku: '', name: '' };
@@ -30,6 +37,7 @@ function Pill({ s }) {
 // ---------------------------------------------------------------- list
 export default function Conversions({ user }) {
   const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => {
@@ -45,6 +53,7 @@ export default function Conversions({ user }) {
       </div>
       <div className="search" style={{ marginBottom: 12 }}><Icon name="search" size={18} />
         <input type="search" placeholder="Search number, printer / head / RFID serial, model, supplier, customer" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <label className="check" style={{ marginBottom: 10 }}><input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} /> Only unfinished{data ? ` (${data.rows.filter((c) => missing(c).length).length})` : ''}</label>
       {!data ? <Skeleton rows={4} /> : !data.rows.length ? (
         <section className="panel"><Empty icon="printer" title={q ? 'Nothing found' : 'No conversions yet'}
           action={!q && can.edit(user) ? <Link to="/conversions/new" className="btn primary">New conversion</Link> : null}>
@@ -52,7 +61,7 @@ export default function Conversions({ user }) {
       ) : (
         <div className="tablewrap"><table className="data">
           <thead><tr><th>Number</th><th>Done</th><th>Printers</th><th>Model</th><th>Supplier</th><th>What was done</th><th>Status</th></tr></thead>
-          <tbody>{data.rows.map((c) => (
+          <tbody>{data.rows.filter((c) => !open || missing(c).length).map((c) => (
             <tr key={c.id} className="clickable" onClick={() => navigate(`/conversions/${c.id}`)}>
               <td className="mono"><Link to={`/conversions/${c.id}`}>{c.conv_no}</Link></td>
               <td>{fmtDate(c.done_date)}</td>
@@ -60,7 +69,7 @@ export default function Conversions({ user }) {
               <td>{c.models.join('; ')}</td>
               <td className="small">{c.vendors.join(', ') || '—'}</td>
               <td className="small">{c.types.join(', ')}</td>
-              <td><Pill s={c.status} /></td>
+              <td><Pill s={c.status} />{missing(c).length > 0 && <div className="small muted">Needs {missing(c).join(' + ')}</div>}</td>
             </tr>
           ))}</tbody>
         </table></div>
@@ -378,6 +387,7 @@ export function ConversionDetail({ user, id }) {
       })}
 
       {can.edit(user) && <EmailPanel conv={c} onChanged={setData} />}
+      {can.edit(user) && <ZohoAdjPanel user={user} conv={c} onChanged={setData} />}
 
       {can.edit(user) && c.status !== 'CLOSED' && c.email_sent_at && (
         <section className="panel">
@@ -396,6 +406,69 @@ export function ConversionDetail({ user, id }) {
   );
 }
 
+// Write this conversion to Zoho as one inventory adjustment (preview + stock check first).
+function ZohoAdjPanel({ user, conv, onChanged }) {
+  const toast = useToast();
+  const [mode, setMode] = useState(null);
+  const [plan, setPlan] = useState(null);
+  const [edits, setEdits] = useState({});
+  const [confirmLive, setConfirmLive] = useState('');
+  const [busy, setBusy] = useState('');
+  useEffect(() => { get('/api/settings/zoho-writeback').then((w) => setMode(w.mode)).catch(() => setMode('off')); }, []);
+  if (conv.zoho_adj_id) {
+    const [zl, zt] = zLabel(conv.zoho_adj_status);
+    const refresh = async () => {
+      setBusy('refresh');
+      try { const r = await post(`/api/conversions/${conv.id}/zoho-adjustment`, { refresh: true }); onChanged(r); toast(r.gone ? 'The adjustment is no longer in Zoho. You can send a new draft.' : 'Zoho status updated'); }
+      catch (e) { toast(e.message, true); } finally { setBusy(''); }
+    };
+    return <section className="panel"><div className="spread"><h2>Zoho stock</h2><span className={`pill ${zt}`}>{zl}</span></div>
+      <p className="small muted">Inventory adjustment <b className="mono">{conv.zoho_adj_ref || conv.zoho_adj_id}</b> · {conv.zoho_adj_mode === 'live' ? 'live books' : 'TEST organisation'} {conv.zoho_adj_org} · sent by {conv.zoho_adj_by} · {fmtDate(new Date(conv.zoho_adj_at).toISOString().slice(0, 10))}.</p>
+      {conv.zoho_adj_status !== 'adjusted' && <p className="small">Stock changes only when you open this adjustment in Zoho Inventory → Inventory Adjustments and approve it / click <b>Convert to Adjusted</b>. Then press <b>Check Zoho status</b>. To change it, edit or delete it in Zoho; TrackMyRMA never changes it.</p>}
+      {conv.zoho_adj_status === 'adjusted' && conv.zoho_adj_mode !== 'live' && <p className="small muted">Test organisation only, so this does not count towards Finished.</p>}
+      <div className="row" style={{ marginTop: 8 }}><button type="button" className="btn ghost small" disabled={busy === 'refresh'} onClick={refresh}>{busy === 'refresh' ? 'Checking…' : 'Check Zoho status'}</button></div></section>;
+  }
+  if (!mode || mode === 'off') return null;
+  const key = (l) => `${l.liveItemId}|${l.sign}`;
+  const editList = () => Object.entries(edits).map(([k, serials]) => { const [liveItemId, sign] = k.split('|'); return { liveItemId, sign, serials }; });
+  async function preview() {
+    setBusy('plan');
+    try { setPlan(await post(`/api/conversions/${conv.id}/zoho-adjustment`, { edits: editList() })); } catch (e) { toast(e.message, true); } finally { setBusy(''); }
+  }
+  async function create() {
+    setBusy('post');
+    try {
+      const r = await post(`/api/conversions/${conv.id}/zoho-adjustment`, { post: true, edits: editList(), confirm: confirmLive });
+      toast(r.adjustment.status === 'adjusted' ? 'Zoho adjusted the stock at once: approval for inventory adjustments is off in that Zoho organisation.' : `Draft ${r.adjustment.ref || r.adjustment.id} is waiting in Zoho for your approval`, r.adjustment.status === 'adjusted'); setPlan(null); onChanged(r);
+    } catch (e) { toast(e.message, true); if (e.data?.plan) setPlan(e.data.plan); } finally { setBusy(''); }
+  }
+  return (
+    <section className="panel">
+      <div className="spread"><h2>Zoho stock</h2><span className={`pill ${mode === 'live' ? 'ok' : 'warn'}`}>{mode === 'live' ? 'Live books' : 'Test organisation'}</span></div>
+      <p className="small muted">Sends one inventory adjustment to Zoho as a draft, reason PRINTER CONVERTED: old model and fitted parts go out, new model and removed parts come in, with their serials. Stock changes only when you approve it in Zoho.</p>
+      {!plan && <div className="row" style={{ marginTop: 8 }}><button type="button" className="btn ghost" disabled={busy === 'plan'} onClick={preview}>{busy === 'plan' ? 'Checking Zoho…' : 'Preview Zoho adjustment'}</button></div>}
+      {plan && <>
+        <p className="small" style={{ marginTop: 8 }}>Date <b>{fmtDate(plan.date)}</b> · reference <b className="mono">{plan.reference}</b>{plan.location ? <> · {plan.location}</> : null}<br /><span className="muted">{plan.description}</span></p>
+        <div className="tablewrap"><table className="data">
+          <thead><tr><th>Item</th><th>Qty</th><th>Serials (you can correct them)</th></tr></thead>
+          <tbody>{plan.lines.map((l) => <tr key={key(l)}><td><b className="mono">{l.sku || '—'}</b><div className="small muted">{l.name}</div></td>
+            <td className={l.qty < 0 ? 'err-text' : 'ok-text'}><b>{l.qty > 0 ? `+${l.qty}` : l.qty}</b></td>
+            <td><textarea rows={Math.min(4, Math.max(1, l.serials.length))} className="mono" value={edits[key(l)] ?? l.serials.join(', ')} onChange={(e) => setEdits({ ...edits, [key(l)]: e.target.value })} disabled={!can.admin(user)} /></td></tr>)}</tbody>
+        </table></div>
+        {plan.problems.length > 0 && <div className="formerror" style={{ marginTop: 8 }}>{plan.problems.map((p, i) => <div key={i}>{p}</div>)}</div>}
+        {plan.ok && <div className="notice" style={{ marginTop: 8 }}>All checks passed against Zoho stock.</div>}
+        <div className="row" style={{ marginTop: 10, alignItems: 'flex-end' }}>
+          <button type="button" className="btn ghost" disabled={busy === 'plan'} onClick={preview}>{busy === 'plan' ? 'Checking…' : 'Check again'}</button>
+          {can.admin(user) ? <>
+            {plan.mode === 'live' && <Field label="Type LIVE to confirm"><input type="text" value={confirmLive} onChange={(e) => setConfirmLive(e.target.value)} style={{ width: 110 }} /></Field>}
+            <button type="button" className="btn primary" disabled={!plan.ok || busy === 'post' || (plan.mode === 'live' && confirmLive !== 'LIVE')} onClick={create}>{busy === 'post' ? 'Sending…' : plan.mode === 'live' ? 'Send draft to Zoho' : 'Send draft to test organisation'}</button>
+          </> : <span className="small muted">An Admin creates the adjustment.</span>}
+        </div>
+      </>}
+    </section>
+  );
+}
+
 function EmailPanel({ conv, onChanged }) {
   const toast = useToast();
   const [f, setF] = useState(null);
@@ -406,7 +479,7 @@ function EmailPanel({ conv, onChanged }) {
   const [errors, setErrors] = useState({});
   const timer = useRef(null);
   useEffect(() => {
-    get(`/api/conversions/${conv.id}/email`).then((d) => setF({ to: d.to, cc: d.cc, subject: d.subject, intro: d.intro, closing: d.closing, lastTo: d.lastTo, bcc: d.bcc || [] })).catch((e) => toast(e.message, true));
+    get(`/api/conversions/${conv.id}/email`).then((d) => setF({ to: d.to, cc: d.cc, subject: d.subject, intro: d.intro, closing: d.closing, lastTo: d.lastTo, bcc: d.bcc || [], from: d.from || '' })).catch((e) => toast(e.message, true));
   }, [conv.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!f) return undefined;
@@ -465,6 +538,7 @@ function EmailPanel({ conv, onChanged }) {
       <div className="spread"><h2>Email to the OEM</h2>
         {conv.email_sent_at && <span className="small muted">Sent {conv.email_count}× · last by {conv.email_sent_by} {conv.email_how === 'own' ? 'from own mailbox' : 'from the app'} to {conv.email_to}</span>}</div>
       {errors.form && <div className="formerror">{errors.form}</div>}
+      {f.from && <p className="small" style={{ margin: '4px 0 8px' }}>From <b className="mono">{f.from}</b> · replies go to {f.from}</p>}
       <div className="fields">
         <Field label="To" error={errors.to} hint={f.lastTo ? 'Same as the last conversion email — add more with a comma' : 'Separate addresses with commas'} className="wide"><input type="text" value={f.to} onChange={set('to')} /></Field>
         <Field label="CC" className="wide"><input type="text" value={f.cc} onChange={set('cc')} /></Field>
@@ -481,7 +555,7 @@ function EmailPanel({ conv, onChanged }) {
         <button type="button" className="btn ghost" disabled={!built} onClick={eml}><Icon name="download" size={18} /> Open in my mailbox (.eml)</button>
         <button type="button" className="btn ghost" disabled={!!busy} onClick={markOwn}>I sent it from my mailbox</button>
       </div>
-      <p className="small muted" style={{ marginTop: 6 }}>From the app: sent as "{'{your company}'} via TrackMyRMA", replies come to your company email. From your mailbox: open the .eml (or paste the copied email), send it, then press "I sent it from my mailbox".</p>
+      <p className="small muted" style={{ marginTop: 6 }}>{f.from ? <>From the app: sent from <b>{f.from}</b> (Company settings → Sending mailbox). If that mailbox fails, nothing is sent and you see the error.</> : <>From the app: sent as "{'{your company}'} via TrackMyRMA", replies come to your company email. Set a sending mailbox in Company settings to send from your own address.</>} From your own mail program: open the .eml (or paste the copied email), send it, then press "I sent it from my mailbox".</p>
     </section>
   );
 }

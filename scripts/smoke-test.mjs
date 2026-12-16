@@ -426,9 +426,9 @@ ok(r.data.to === 'oem@tsc.example, service@partner.example' && r.data.cc === 'bo
     ok(r.data.lastSend?.ok === true && r.data.lastSend.via === 'own', 'last email recorded as sent from own mailbox');
     r = await owner('PUT', '/api/settings/mail-sender', { mode: 'own', provider: 'other', host: 'localhost', port: 2526, security: 'none', username: 'service@demo.example', password: 'expired', fromName: 'Sharma Printer Care', fallback: true });
     r = await owner('POST', `/api/conversions/${conv.id}/email/send`, { to: 'oem@tsc.example', subject: 'Fallback test', intro: 'Sir,', closing: 'Regards' });
-    ok(r.status === 502 && /RESEND_API_KEY/.test(r.data.error) && mails().length === 2, 'own mailbox fails: falls back to TrackMyRMA sender (no key locally)', JSON.stringify(r.data));
+    ok(r.status === 502 && /did not accept the login/.test(r.data.error) && mails().length === 2, 'conversion email: own mailbox fails, nothing sent from another address', JSON.stringify(r.data));
     r = await owner('GET', '/api/settings/mail-sender');
-    ok(/Your email account failed/.test(r.data.lastSend?.error || ''), 'fallback noted for the admin', r.data.lastSend);
+    ok(r.data.lastSend?.ok === false && r.data.lastSend.via === 'own', 'failure noted for the admin', r.data.lastSend);
     r = await owner('PUT', '/api/settings/mail-sender', { mode: 'app' });
     ok(r.data.mode === 'app' && r.data.hasPassword === true, 'switch back to TrackMyRMA keeps the saved login');
     r = await owner('DELETE', '/api/settings/mail-sender');
@@ -1103,7 +1103,74 @@ console.log('Conversions with Zoho items and serials');
     ok(/fitted in T6EV3422506097/.test(r.data.serials.find((x) => x.sn === '1T264101836')?.used || ''), 'serial already fitted is marked in the Zoho list');
     r = await owner('GET', `/api/conversions/zoho/serials?item=${t62.id}`);
     ok(/printer in CNV-/.test(r.data.serials.find((x) => x.sn === 'T6EV3422506097')?.used || ''), 'printer already converted is marked in the Zoho list');
+
+    // Write-back to Zoho as an inventory adjustment
+    const adjUrl = `/api/conversions/${zc.id}/zoho-adjustment`;
+    r = await owner('POST', adjUrl, {});
+    ok(r.status === 422 && /write-back is off/i.test(r.data.error || ''), 'Zoho write-back is off by default', JSON.stringify(r.data));
+    r = await owner('PUT', '/api/settings/zoho-writeback', { mode: 'test', testOrg: '' });
+    ok(r.status === 422, 'test mode needs a test organisation');
+    r = await owner('PUT', '/api/settings/zoho-writeback', { mode: 'test', testOrg: '422206824' });
+    ok(r.status === 422 && /different/i.test(r.data.error || ''), 'test organisation cannot be the live one');
+    r = await owner('POST', '/api/settings/zoho-writeback/locations', { mode: 'test', testOrg: '923718536' });
+    ok(r.status === 200 && r.data.locations[0]?.name === 'Main Warehouse', 'Zoho locations listed', JSON.stringify(r.data));
+    r = await owner('PUT', '/api/settings/zoho-writeback', { mode: 'test', testOrg: '923718536', locationId: '501', locationName: 'Main Warehouse' });
+    ok(r.status === 200 && r.data.mode === 'test', 'write-back set to test organisation', JSON.stringify(r.data));
+    r = await owner('POST', adjUrl, {});
+    ok(r.status === 200 && !r.data.ok && r.data.problems.some((p) => /removed: not linked/.test(p)), 'preview flags a removed part with no Zoho item', JSON.stringify(r.data).slice(0, 400));
+    r = await owner('POST', adjUrl, { post: true });
+    ok(r.status === 422, 'cannot create while the preview has problems');
+    const p0 = zc.printers[0];
+    r = await owner('POST', `/api/conversions/${zc.id}`, { conversion: { done_date: '2026-11-28', types: ['Model change', 'Resolution change'] }, printers: [
+      { printer_sn: p0.printer_sn, model_from: 'T6204e', model_to: 'T6304e', from_item: { id: t62.id, sku: t62.sku, name: t62.name }, to_item: { id: '1002', sku: 'T6E3X4-F101-00', name: 'T6304e' },
+        parts: [{ action: 'REPLACED', part: 'Print head', old_sn: '1T264101886', old_spec: '200 dpi', new_sn: '1T264101836', new_spec: '300 dpi', old_item: { id: '2003', sku: 'P220354-001', name: '203 dpi head' }, new_item: { id: head.id, sku: head.sku, name: head.name } }] }] });
+    ok(r.status === 200, 'removed head linked to its Zoho item', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('POST', adjUrl, {});
+    const pl = r.data;
+    const line = (sku) => (pl.lines || []).find((l) => l.sku === sku);
+    ok(r.status === 200 && pl.ok && pl.lines.length === 4 && line('T6E2X4-F100-00').qty === -1 && line('T6E3X4-F101-00').qty === 1
+      && line('P220355-001').serials[0] === '1T264101836' && line('P220354-001').serials[0] === '1T264101886' && pl.reason === 'PRINTER CONVERTED', 'preview: old model out, new model in, fitted head out, removed head in', JSON.stringify(pl).slice(0, 600));
+    r = await owner('POST', adjUrl, { edits: [{ liveItemId: '2003', sign: 'in', serials: 'A1, A2' }] });
+    ok(!r.data.ok && r.data.problems.some((p) => /1 serials needed, 2 given/.test(p)), 'edited serial count must match');
+    r = await owner('POST', adjUrl, { edits: [{ liveItemId: '1001', sign: 'out', serials: 'NOTINSTOCK1' }] });
+    ok(!r.data.ok && r.data.problems.some((p) => /not in Zoho stock: NOTINSTOCK1/.test(p)), 'serial going out must be in Zoho stock');
+    r = await owner('POST', adjUrl, { post: true });
+    ok(r.status === 200 && r.data.adjustment?.id && r.data.conversion.zoho_adj_mode === 'test' && r.data.conversion.zoho_adj_org === '923718536' && r.data.conversion.zoho_adj_status === 'draft', 'draft adjustment sent to the test organisation', JSON.stringify(r.data).slice(0, 300));
+    const adjId = r.data.adjustment.id;
+    r = await owner('POST', adjUrl, { refresh: true });
+    ok(r.status === 200 && r.data.conversion.zoho_adj_status === 'draft', 'status read back from Zoho: still draft', JSON.stringify(r.data).slice(0, 200));
+    await fetch(`http://127.0.0.1:8798/__approve?id=${adjId}`);
+    r = await owner('POST', adjUrl, { refresh: true });
+    ok(r.data.conversion?.zoho_adj_status === 'adjusted' && r.data.conversion.status !== 'FINISHED', 'approved in Zoho shows adjusted; test organisation does not finish the conversion', JSON.stringify(r.data.conversion || r.data).slice(0, 200));
+    const adj = (await (await fetch('http://127.0.0.1:8798/__adjustments')).json()).adjustments.at(-1);
+    ok(adj?.org === '923718536' && adj.body.reason === 'PRINTER CONVERTED' && adj.body.location_id === '501' && adj.body.line_items.length === 4
+      && adj.body.line_items.some((l) => l.item_id === '1002' && l.quantity_adjusted === 1 && l.serial_numbers[0] === 'T6EV3422506097'), 'Zoho received the right lines', JSON.stringify(adj).slice(0, 500));
+    r = await owner('POST', adjUrl, { post: true });
+    ok(r.status === 409, 'only one adjustment per conversion');
     r = await owner('DELETE', `/api/conversions/${zc.id}`);
+    ok(r.status === 409, 'conversion written to Zoho cannot be deleted');
+    // Live books: draft → email sent → approved in Zoho = Finished
+    r = await owner('PUT', '/api/settings/zoho-writeback', { mode: 'live' });
+    r = await owner('POST', '/api/conversions', { conversion: { done_date: '2026-12-01', types: ['Model change'] }, printers: [
+      { printer_sn: 'T6EV3422511084', model_from: 'T6204e', model_to: 'T6304e', from_item: { id: t62.id, sku: t62.sku, name: t62.name }, to_item: { id: '1002', sku: 'T6E3X4-F101-00', name: 'T6304e' }, parts: [] }] });
+    const lc = r.data.conversion;
+    const liveUrl = `/api/conversions/${lc.id}/zoho-adjustment`;
+    r = await owner('POST', liveUrl, { post: true });
+    ok(r.status === 422 && /LIVE/.test(r.data.error || ''), 'live books need typing LIVE');
+    r = await owner('POST', liveUrl, { post: true, confirm: 'LIVE' });
+    ok(r.status === 200 && r.data.conversion.zoho_adj_mode === 'live' && r.data.conversion.zoho_adj_status === 'draft' && r.data.conversion.status === 'DONE', 'draft sent to live books, stock not yet changed', JSON.stringify(r.data).slice(0, 300));
+    const liveAdj = r.data.adjustment.id;
+    ok((await (await fetch('http://127.0.0.1:8798/__adjustments')).json()).adjustments.at(-1).org === '422206824', 'live draft went to the live organisation');
+    r = await owner('POST', `/api/conversions/${lc.id}/email/own`, { to: 'oem@example.com', cc: '', subject: 'Printer T6204e Printer Converted to T6304e_T6EV3422511084' });
+    ok(r.data.conversion?.status === 'SENT', 'email sent but Zoho not approved yet: not finished', JSON.stringify(r.data.conversion || r.data).slice(0, 200));
+    await fetch(`http://127.0.0.1:8798/__approve?id=${liveAdj}`);
+    r = await owner('POST', liveUrl, { refresh: true });
+    ok(r.data.conversion?.status === 'FINISHED' && r.data.conversion.finished_at, 'email sent + adjusted in Zoho = Finished', JSON.stringify(r.data.conversion || r.data).slice(0, 200));
+    r = await owner('GET', '/api/conversions');
+    ok(r.data.rows.find((x) => x.id === lc.id)?.zoho_adj_status === 'adjusted', 'list shows the Zoho status');
+    r = await owner('GET', `/api/conversions/${lc.id}/email`);
+    ok(r.status === 200 && 'from' in r.data, 'email defaults say which mailbox sends', JSON.stringify(r.data).slice(0, 200));
+    await owner('PUT', '/api/settings/zoho-writeback', { mode: 'off' });
   } finally { zmock.kill(); }
 }
 
