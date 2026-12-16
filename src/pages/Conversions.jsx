@@ -22,8 +22,91 @@ const missing = (c) => (c.status === 'CLOSED' || c.status === 'FINISHED' ? [] : 
 let seq = 0;
 const key = () => `k${++seq}`;
 const noItem = { id: '', sku: '', name: '' };
-const newPart = (x = {}) => ({ key: key(), action: 'REPLACED', part: 'Print head', old_sn: '', old_spec: '', new_sn: '', new_spec: '', source_vendor_id: '', old_item: noItem, new_item: noItem, ...x });
-const newPrinter = (x = {}) => ({ key: key(), printer_sn: '', model_from: '', model_to: '', model_to_id: '', customer_name: '', vendor_id: '', purchase_invoice_no: '', purchase_invoice_date: '', from_item: noItem, to_item: noItem, parts: [], ...x });
+// Excel-style part lines: removed and added are separate lists of { item (Zoho), part no. (SKU), serial }.
+const newLine = (x = {}) => ({ key: key(), item: noItem, sn: '', part: '', spec: '', source_vendor_id: '', ...x });
+const isHeadName = (t) => /print\s*head|printhead|\bhead\b|ph-mh|p22035[4-8]/i.test(t) && !/cable|sensor|bracket|cleaner/i.test(t);
+// Kind of part, from the Zoho item (or the name saved before Zoho was linked).
+const partKind = (l) => {
+  const t = `${l.item.name || ''} ${l.item.sku || ''} ${l.part || ''}`;
+  if (isHeadName(t)) return 'Print head';
+  if (/rfid/i.test(t)) return 'RFID module';
+  return (l.part || l.item.name || '').slice(0, 60);
+};
+const specOf = (l) => {
+  if (l.spec) return l.spec;
+  const m = String(l.item.name || '').match(/(\d{3})\s*dpi/i);
+  if (m) return `${m[1]} dpi`;
+  return /rfid/i.test(l.item.name || '') ? 'RFID' : '';
+};
+const blankLine = (l) => !l.item.id && !l.sn.trim() && !l.part;
+// Lines → saved parts: a removed and an added line of the same kind become one "replaced" part.
+function linesToParts(removed, added) {
+  const out = []; const used = new Set();
+  const adds = added.filter((l) => !blankLine(l));
+  for (const r of removed.filter((l) => !blankLine(l))) {
+    const k = partKind(r);
+    const a = adds.find((x) => !used.has(x.key) && partKind(x) === k);
+    if (a) {
+      used.add(a.key);
+      out.push({ action: 'REPLACED', part: k, old_sn: r.sn, old_spec: specOf(r), old_item: r.item, new_sn: a.sn, new_spec: specOf(a), new_item: a.item, source_vendor_id: a.source_vendor_id || '' });
+    } else out.push({ action: 'REMOVED', part: k, old_sn: r.sn, old_spec: specOf(r), old_item: r.item, new_sn: '', new_spec: '', new_item: noItem, source_vendor_id: '' });
+  }
+  for (const a of adds.filter((x) => !used.has(x.key))) out.push({ action: 'ADDED', part: partKind(a), old_sn: '', old_spec: '', old_item: noItem, new_sn: a.sn, new_spec: specOf(a), new_item: a.item, source_vendor_id: a.source_vendor_id || '' });
+  return out;
+}
+function partsToLines(parts) {
+  const removed = []; const added = [];
+  for (const x of parts) {
+    if (x.action !== 'ADDED') removed.push(newLine({ item: itemOf(x.old_item_id, x.old_item_sku, x.old_item_name), sn: x.old_sn || '', part: x.part, spec: x.old_spec || '' }));
+    if (x.action !== 'REMOVED') added.push(newLine({ item: itemOf(x.new_item_id, x.new_item_sku, x.new_item_name), sn: x.new_sn || '', part: x.part, spec: x.new_spec || '', source_vendor_id: x.source_vendor_id || '' }));
+  }
+  return { removed: removed.length ? removed : [newLine()], added: added.length ? added : [newLine()] };
+}
+// One row per printer: what it was, parts out, what it became, parts in (each part: item, part no., serial).
+function sheetRows(c) {
+  return c.printers.map((p, i) => {
+    const { removed, added } = partsToLines(p.parts);
+    const col = (ls, f) => ls.filter((l) => !blankLine(l)).map(f);
+    const name = (l) => l.item.name || [l.part, l.spec].filter(Boolean).join(' ');
+    return {
+      n: i + 1, sn: p.printer_sn, customer: p.customer_name || '',
+      fromName: p.from_item_name || p.model_from || '', fromSku: p.from_item_sku || '',
+      toName: p.to_item_name || p.model_to || '', toSku: p.to_item_sku || '',
+      out: { item: col(removed, name), pn: col(removed, (l) => l.item.sku || ''), sn: col(removed, (l) => l.sn) },
+      in: { item: col(added, name), pn: col(added, (l) => l.item.sku || ''), sn: col(added, (l) => l.sn) },
+    };
+  });
+}
+const SHEET_HEAD = ['#', 'Printer S/N', 'Item', 'Part No.', 'Removed: Item', 'Removed: Part No.', 'Removed: Part Serial No.', 'Converted to item', 'Part No.', 'Added: Item', 'Added: Part No.', 'Added: Part Serial No.', 'Customer'];
+function ConversionSheet({ c }) {
+  const rows = sheetRows(c);
+  const lines = (a, mono) => (a.length ? a.map((t, k) => <div key={k} className={mono ? 'mono' : ''}>{t || '—'}</div>) : <span className="muted">—</span>);
+  async function download() {
+    const blob = await writeTable({ sheet: 'Conversion sheet', title: `Printer conversion ${c.conv_no}`, subtitle: `Done ${fmtDate(c.done_date)}${c.types.length ? ` · ${c.types.join(', ')}` : ''}`, headers: SHEET_HEAD,
+      rows: rows.map((r) => [r.n, r.sn, r.fromName, r.fromSku, r.out.item.join('\n'), r.out.pn.join('\n'), r.out.sn.join('\n'), r.toName, r.toSku, r.in.item.join('\n'), r.in.pn.join('\n'), r.in.sn.join('\n'), r.customer]),
+      widths: [5, 18, 28, 16, 30, 16, 20, 28, 16, 30, 16, 20, 22] });
+    downloadBlob(blob, `${c.conv_no}-sheet.xlsx`);
+  }
+  return (
+    <section className="panel">
+      <div className="spread"><h2>Conversion sheet</h2><button type="button" className="btn ghost small" onClick={download}><Icon name="download" size={16} /> Download Excel</button></div>
+      <div className="tablewrap"><table className="data cvsummary">
+        <thead>
+          <tr><th rowSpan={2}>#</th><th rowSpan={2}>Printer S/N</th><th colSpan={2} className="cv-out">Before</th><th colSpan={3} className="cv-out">Parts removed</th><th colSpan={2} className="cv-in">Converted to</th><th colSpan={3} className="cv-in">Parts added</th></tr>
+          <tr><th>Item</th><th>Part No.</th><th>Item</th><th>Part No.</th><th>Part Serial No.</th><th>Item</th><th>Part No.</th><th>Item</th><th>Part No.</th><th>Part Serial No.</th></tr>
+        </thead>
+        <tbody>{rows.map((r) => (
+          <tr key={r.n}><td>{r.n}</td><td className="mono"><Link to={`/devices/${encodeURIComponent(r.sn)}`}>{r.sn}</Link></td>
+            <td>{r.fromName || '—'}</td><td className="mono">{r.fromSku || '—'}</td>
+            <td>{lines(r.out.item)}</td><td>{lines(r.out.pn, true)}</td><td>{lines(r.out.sn, true)}</td>
+            <td>{r.toName || '—'}</td><td className="mono">{r.toSku || '—'}</td>
+            <td>{lines(r.in.item)}</td><td>{lines(r.in.pn, true)}</td><td>{lines(r.in.sn, true)}</td></tr>))}</tbody>
+      </table></div>
+    </section>
+  );
+}
+
+const newPrinter = (x = {}) => ({ key: key(), printer_sn: '', model_from: '', model_to: '', model_to_id: '', customer_name: '', vendor_id: '', purchase_invoice_no: '', purchase_invoice_date: '', from_item: noItem, to_item: noItem, removed: [newLine()], added: [newLine()], ...x });
 const itemOf = (id, sku, name) => (id ? { id, sku: sku || '', name: name || '' } : noItem);
 // Short model name from a Zoho item name, e.g. "Printronix Barcode Printer T6204e PART # T6E2X4-F100-00" → "T6204e".
 const shortModel = (name) => (String(name || '').match(/\b(?:[A-Z]{1,3}\d{3,4}[A-Z]{0,2}e?)\b/) || [''])[0] || String(name || '').slice(0, 60);
@@ -82,7 +165,7 @@ export default function Conversions({ user }) {
 export function ConversionForm({ user, boot, reloadBoot, id }) {
   const toast = useToast();
   const [conv, setConv] = useState({ done_date: todayISO(), types: [], oem_ref: '', notes: '' });
-  const [printers, setPrinters] = useState([newPrinter({ parts: [] })]);
+  const [printers, setPrinters] = useState([newPrinter()]);
   const [vendors, setVendors] = useState(boot.masters.vendors || []);
   const [loaded, setLoaded] = useState(!id);
   const [errors, setErrors] = useState({});
@@ -101,8 +184,7 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
         printer_sn: p.printer_sn, model_from: p.model_from || '', model_to: p.model_to || '', model_to_id: p.model_to_id || '', customer_name: p.customer_name || '',
         vendor_id: p.vendor_id || '', purchase_invoice_no: p.purchase_invoice_no || '', purchase_invoice_date: p.purchase_invoice_date || '',
         from_item: itemOf(p.from_item_id, p.from_item_sku, p.from_item_name), to_item: itemOf(p.to_item_id, p.to_item_sku, p.to_item_name),
-        parts: p.parts.map((x) => newPart({ action: x.action, part: x.part, old_sn: x.old_sn || '', old_spec: x.old_spec || '', new_sn: x.new_sn || '', new_spec: x.new_spec || '', source_vendor_id: x.source_vendor_id || '',
-          old_item: itemOf(x.old_item_id, x.old_item_sku, x.old_item_name), new_item: itemOf(x.new_item_id, x.new_item_sku, x.new_item_name) })),
+        ...partsToLines(p.parts),
       })));
       setLoaded(true);
     }).catch((e) => toast(e.message, true));
@@ -110,10 +192,10 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
 
   const payload = () => ({
     conversion: conv,
-    printers: printers.map(({ key: _k, parts, ...p }) => ({ ...p, parts: parts.map(({ key: _x, ...x }) => x) })),
+    printers: printers.map(({ key: _k, removed, added, ...p }) => ({ ...p, parts: linesToParts(removed, added) })),
   });
   // Warnings (never blocking): not in register, model differs, converted before, open RMA, part serial already used.
-  const checkKey = JSON.stringify(printers.map((p) => [p.printer_sn, p.model_from, p.model_to, p.parts.map((x) => x.new_sn)]));
+  const checkKey = JSON.stringify(printers.map((p) => [p.printer_sn, p.model_from, p.model_to, p.added.map((x) => x.sn)]));
   useEffect(() => {
     if (!printers.some((p) => p.printer_sn.trim().length >= 3)) { setChecks([]); return undefined; }
     const t = setTimeout(() => post('/api/conversions/check', { ...payload(), id: id || 0 }).then((r) => setChecks(r.printers)).catch(() => {}), 500);
@@ -121,7 +203,9 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
   }, [checkKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setP = (k, patch) => setPrinters((ps) => ps.map((p) => (p.key === k ? { ...p, ...patch } : p)));
-  const setPart = (pk, xk, patch) => setPrinters((ps) => ps.map((p) => (p.key === pk ? { ...p, parts: p.parts.map((x) => (x.key === xk ? { ...x, ...patch } : x)) } : p)));
+  const setLine = (pk, side, lk, patch) => setPrinters((ps) => ps.map((p) => (p.key === pk ? { ...p, [side]: p[side].map((l) => (l.key === lk ? { ...l, ...patch } : l)) } : p)));
+  const addLine = (pk, side) => setPrinters((ps) => ps.map((p) => (p.key === pk ? { ...p, [side]: [...p[side], newLine()] } : p)));
+  const delLine = (pk, side, lk) => setPrinters((ps) => ps.map((p) => (p.key === pk ? { ...p, [side]: p[side].length > 1 ? p[side].filter((l) => l.key !== lk) : [newLine()] } : p)));
   const toggleType = (t) => setConv((c) => ({ ...c, types: c.types.includes(t) ? c.types.filter((x) => x !== t) : [...c.types, t] }));
 
   // Serial typed: fill the original model, customer and the supplier / invoice entered for it before.
@@ -146,19 +230,10 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
     setPrinters((ps) => [...ps, newPrinter(last ? {
       model_from: last.model_from, model_to: last.model_to, model_to_id: last.model_to_id, vendor_id: last.vendor_id,
       purchase_invoice_no: last.purchase_invoice_no, purchase_invoice_date: last.purchase_invoice_date, from_item: last.from_item, to_item: last.to_item,
-      parts: last.parts.map((x) => newPart({ action: x.action, part: x.part, old_spec: x.old_spec, new_spec: x.new_spec, source_vendor_id: x.source_vendor_id, old_item: x.old_item, new_item: x.new_item })),
+      removed: last.removed.map((l) => newLine({ item: l.item, part: l.part, spec: l.spec })),
+      added: last.added.map((l) => newLine({ item: l.item, part: l.part, spec: l.spec, source_vendor_id: l.source_vendor_id })),
     } : {})]);
   }
-  function quick(p, kind) {
-    if (kind === 'head') {
-      setP(p.key, { parts: [...p.parts, newPart({ action: 'REPLACED', part: 'Print head', old_spec: '200 dpi', new_spec: '300 dpi' })] });
-      if (!conv.types.includes('Resolution change')) toggleType('Resolution change');
-    } else if (kind === 'rfid') {
-      setP(p.key, { parts: [...p.parts, newPart({ action: 'ADDED', part: 'RFID module', new_spec: 'RFID' })] });
-      if (!conv.types.includes('RFID added')) toggleType('RFID added');
-    } else setP(p.key, { parts: [...p.parts, newPart({ part: '' })] });
-  }
-
   async function save(e) {
     e.preventDefault();
     setBusy(true);
@@ -246,33 +321,27 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
             </div>
             {ck?.notes?.length > 0 && <div className="dupnotes" style={{ margin: '4px 0 10px' }}>{ck.notes.map((n, k) => <div key={k} className={n.tone}>{n.text}</div>)}</div>}
 
-            <h3 className="small" style={{ margin: '10px 0 6px' }}>Parts changed</h3>
             {errors[`p${i}.parts`] && <div className="formerror" style={{ marginBottom: 8 }}>{errors[`p${i}.parts`]}</div>}
-            {p.parts.map((x) => (
-              <div className="convpart" key={x.key}>
-                <label className="cp-f"><span>Action</span><select value={x.action} onChange={(e) => setPart(p.key, x.key, { action: e.target.value })}>{ACTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
-                <div className="cp-f"><span>Part</span><Suggest value={x.part} onChange={(v) => setPart(p.key, x.key, { part: v })} options={PARTS.map((o) => ({ id: o, label: o }))} onPick={(o) => setPart(p.key, x.key, { part: o.label })} placeholder="Part" /></div>
-                {x.action !== 'REMOVED' ? <div className="cp-f cp-wide"><span>Part source</span>{vendorSelect(x.source_vendor_id, (v) => setPart(p.key, x.key, { source_vendor_id: v }), `source of ${x.part || 'part'}`)}</div> : <div className="cp-wide" />}
-                <button type="button" className="iconbtn cp-del" aria-label={`Remove ${x.part || 'part'}`} title="Remove this part" onClick={() => setP(p.key, { parts: p.parts.filter((y) => y.key !== x.key) })}><Icon name="trash" size={18} /></button>
-                {x.action !== 'ADDED' && <>
-                  <div className="cp-f cp-wide"><span>{x.action === 'REMOVED' ? 'Part removed (Zoho item)' : 'Old part (Zoho item)'}</span>
-                    <ZohoItemPick item={x.old_item} small label={`old ${x.part || 'part'} of printer ${i + 1}`} onPick={(it) => setPart(p.key, x.key, { old_item: it })} /></div>
-                  <label className="cp-f"><span>{x.action === 'REMOVED' ? 'Serial of part removed' : 'Old part serial'}</span><input type="text" className="upper mono" value={x.old_sn} onChange={(e) => setPart(p.key, x.key, { old_sn: e.target.value.toUpperCase() })} /></label>
-                  <label className="cp-f"><span>Old spec</span><input type="text" placeholder="e.g. 200 dpi" value={x.old_spec} onChange={(e) => setPart(p.key, x.key, { old_spec: e.target.value })} /></label>
-                </>}
-                {x.action !== 'REMOVED' && <>
-                  <div className="cp-f cp-wide"><span>{x.action === 'ADDED' ? 'Part added (Zoho item)' : 'New part (Zoho item)'}</span>
-                    <ZohoItemPick item={x.new_item} small label={`new ${x.part || 'part'} of printer ${i + 1}`} onPick={(it) => setPart(p.key, x.key, { new_item: it })} /></div>
-                  <div className="cp-f"><span>{x.action === 'ADDED' ? 'Serial of part added' : 'New part serial'}</span>
-                    <ZohoSerialPick itemId={x.new_item.id} value={x.new_sn} label={`serial of new ${x.part || 'part'}`} onChange={(v) => setPart(p.key, x.key, { new_sn: v })} onPick={(v) => setPart(p.key, x.key, { new_sn: v })} /></div>
-                  <label className="cp-f"><span>New spec</span><input type="text" placeholder={x.action === 'ADDED' ? 'e.g. RFID' : 'e.g. 300 dpi'} value={x.new_spec} onChange={(e) => setPart(p.key, x.key, { new_spec: e.target.value })} /></label>
-                </>}
-              </div>
-            ))}
-            <div className="row tight" style={{ marginTop: 8 }}>
-              <button type="button" className="btn ghost small" onClick={() => quick(p, 'head')}>+ Head change (200 → 300 dpi)</button>
-              <button type="button" className="btn ghost small" onClick={() => quick(p, 'rfid')}>+ RFID module</button>
-              <button type="button" className="btn ghost small" onClick={() => quick(p, 'part')}>+ Other part</button>
+            <div className="cvsheet">
+              {[['removed', 'Parts removed', 'out'], ['added', 'Parts added', 'in']].map(([side, title, tone]) => (
+                <div key={side} className={`cvside ${tone}`}>
+                  <div className="cvside-h">{title}</div>
+                  <table className="cvlines">
+                    <thead><tr><th>Item (Zoho)</th><th style={{ width: '20%' }}>Part No.</th><th style={{ width: '32%' }}>Part Serial No.</th><th style={{ width: 40 }} aria-label="Remove" /></tr></thead>
+                    <tbody>{p[side].map((l, n) => (
+                      <tr key={l.key}>
+                        <td><ZohoItemPick item={l.item} small label={`${side === 'removed' ? 'part removed' : 'part added'} ${n + 1} of printer ${i + 1}`} onPick={(it) => setLine(p.key, side, l.key, { item: it, spec: '', ...(it.id ? { part: '' } : {}) })} />
+                          {!l.item.id && l.part && <div className="small muted">{l.part}{l.spec ? ` · ${l.spec}` : ''} (not linked to Zoho)</div>}</td>
+                        <td className="mono small">{l.item.sku || <span className="muted">—</span>}</td>
+                        <td>{side === 'added'
+                          ? <ZohoSerialPick itemId={l.item.id} value={l.sn} label={`serial of part added ${n + 1}`} onChange={(v) => setLine(p.key, side, l.key, { sn: v })} onPick={(v) => setLine(p.key, side, l.key, { sn: v })} />
+                          : <input type="text" className="upper mono" aria-label={`serial of part removed ${n + 1}`} value={l.sn} onChange={(e) => setLine(p.key, side, l.key, { sn: e.target.value.toUpperCase() })} />}</td>
+                        <td><button type="button" className="iconbtn" aria-label={`Remove line ${n + 1}`} title="Remove this line" onClick={() => delLine(p.key, side, l.key)}><Icon name="x" size={16} /></button></td>
+                      </tr>))}</tbody>
+                  </table>
+                  <button type="button" className="btn ghost small" style={{ marginTop: 6 }} onClick={() => addLine(p.key, side)}><Icon name="plus" size={16} /> {side === 'removed' ? 'Add part removed' : 'Add part added'}</button>
+                </div>
+              ))}
             </div>
           </section>
         );
@@ -340,7 +409,6 @@ export function ConversionDetail({ user, id }) {
   if (error) return <ErrorPanel error={error} retry={load} />;
   if (!data) return <Skeleton rows={6} />;
   const c = data.conversion;
-  const spec = (sn, s) => (sn ? `${sn}${s ? ` (${s})` : ''}` : '—');
 
   async function remove() {
     try { await del(`/api/conversions/${c.id}`); toast(`${c.conv_no} deleted`); navigate('/conversions', { replace: true }); } catch (e) { toast(e.message, true); }
@@ -364,6 +432,7 @@ export function ConversionDetail({ user, id }) {
         </div>
       </div>
       {c.notes && <p className="panel small" style={{ whiteSpace: 'pre-wrap' }}>{c.notes}</p>}
+      <ConversionSheet c={c} />
 
       {c.printers.map((p, i) => {
         const ck = data.check?.printers?.[i];
@@ -377,10 +446,6 @@ export function ConversionDetail({ user, id }) {
               <div><dt>Purchase invoice</dt><dd>{p.purchase_invoice_no || '—'}</dd></div>
               <div><dt>Invoice date</dt><dd>{p.purchase_invoice_date ? fmtDate(p.purchase_invoice_date) : '—'}</dd></div>
             </dl>
-            {p.parts.length > 0 && <div className="tablewrap" style={{ marginTop: 10 }}><table className="data">
-              <thead><tr><th>Part</th><th>Action</th><th>Old part</th><th>New part</th><th>Source</th></tr></thead>
-              <tbody>{p.parts.map((x) => <tr key={x.id}><td>{x.part}{(x.new_item_sku || x.old_item_sku) && <div className="small muted mono">{[x.old_item_sku, x.new_item_sku].filter(Boolean).join(' → ')}</div>}</td><td>{x.action.toLowerCase()}</td><td className="mono">{spec(x.old_sn, x.old_spec)}</td><td className="mono">{spec(x.new_sn, x.new_spec)}</td><td>{x.source_name || '—'}</td></tr>)}</tbody>
-            </table></div>}
             {ck?.notes?.length > 0 && <div className="dupnotes" style={{ marginTop: 8 }}>{ck.notes.map((n, k) => <div key={k} className={n.tone}>{n.text}</div>)}</div>}
           </section>
         );

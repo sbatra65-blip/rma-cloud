@@ -1039,3 +1039,19 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 .convpart .zserial > .row { flex-direction: column; align-items: stretch; gap: 4px; }
 .convpart .zserial > .row .btn { width: 100%; }
 .convpart .zpick-chosen { min-width: 0; }
+
+/* Conversion parts as Excel-style sheets */
+.cvsheet { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 10px; }
+.cvsummary { font-size: 13px; }
+.cvsummary td, .cvsummary th { padding: 6px 8px; }
+.cvside { border: 1px solid var(--line); border-radius: 10px; padding: 8px; min-width: 0; }
+.cvside-h { font-weight: 600; font-size: 14px; margin: 2px 2px 6px; }
+.cvside.out .cvside-h { color: var(--danger, #b42318); }
+.cvside.in .cvside-h { color: var(--ok, #067647); }
+.cvlines { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.cvlines th { font-size: 12px; font-weight: 600; text-align: left; color: var(--muted); padding: 4px; border-bottom: 1px solid var(--line); }
+.cvlines td { padding: 4px; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.cvlines td input { width: 100%; }
+.cvsummary th.cv-out { color: var(--danger, #b42318); }
+.cvsummary th.cv-in { color: var(--ok, #067647); }
+.cvsummary td > div + div { margin-top: 2px; }

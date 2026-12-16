@@ -393,7 +393,7 @@ export async function writeTable({ sheet = 'Sheet1', title, subtitle, headers, r
       const c = row.getCell(j + 1);
       c.value = v ?? '';
       c.border = { top: { style: 'thin' }, bottom: { style: 'thin' }, left: { style: 'thin' }, right: { style: 'thin' } };
-      c.alignment = { vertical: 'top', wrapText: typeof v === 'string' && v.length > 30 };
+      c.alignment = { vertical: 'top', wrapText: typeof v === 'string' && (v.length > 30 || v.includes('\n')) };
       if (i % 2 === 0) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEBF3FB' } };
     });
   });
