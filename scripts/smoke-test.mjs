@@ -1182,6 +1182,60 @@ console.log('Conversions with Zoho items and serials');
   } finally { zmock.kill(); }
 }
 
+// ---- Voice / text commands (Claude + Sarvam stand-ins) ----
+console.log('Voice and text commands');
+{
+  const { spawn } = await import('node:child_process');
+  const amock = spawn('node', ['scripts/assist-mock.mjs', '8799'], { stdio: 'ignore' });
+  await new Promise((x) => setTimeout(x, 600));
+  try {
+    r = await owner('GET', '/api/assist/status');
+    ok(r.status === 200 && r.data.on === false, 'commands are off by default', JSON.stringify(r.data));
+    r = await owner('POST', '/api/assist', { text: 'TEBT25370458 ka head kharab hai, RMA bana do' });
+    ok(r.status === 422 && /off/.test(r.data.error || ''), 'command refused while off');
+    r = await owner('PUT', '/api/settings/assist', { on: true, limit: 50 });
+    ok(r.status === 200 && r.data.on && r.data.claudeReady && r.data.sttReady && r.data.limit === 50, 'Admin turns commands on', JSON.stringify(r.data));
+    r = await owner('GET', '/api/assist/status');
+    ok(r.data.on === true && r.data.stt === true, 'command bar and voice available');
+    r = await owner('POST', '/api/assist', { text: 'TEBT25370458 ka head kharab hai, RMA bana do', via: 'voice' });
+    ok(r.status === 200 && r.data.kind === 'prefill' && r.data.prefill.printer_sn === 'TEBT25370458' && r.data.prefill.faulty_part === 'Head' && r.data.path === '/rma/new'
+      && r.data.fields.some(([k, v]) => k === 'Model (from history)' && v === 'TE310'), 'new RMA: form filled from history, nothing created', JSON.stringify(r.data).slice(0, 400));
+    ok(Array.isArray(r.data.warnings), 'new RMA card carries warnings');
+    r = await owner('POST', '/api/assist', { text: 'saare pending RMAs dikhao' });
+    ok(r.status === 200 && r.data.kind === 'list' && r.data.rows.length > 0 && r.data.rows[0].ticket_no, 'list of pending RMAs', JSON.stringify(r.data).slice(0, 300));
+    r = await owner('POST', '/api/assist', { text: 'printer TEBT25370458 ki history' });
+    ok(r.data.kind === 'navigate' && r.data.path === '/devices/TEBT25370458', 'printer history opens');
+    r = await owner('POST', '/api/rma', { ticket: { ...base, printer_sn: 'VOICE00001', faulty_part: 'Cutter', faulty_part_sn: 'CUT-V1' } });
+    const vt = r.data.ticket;
+    ok(r.status === 200 && vt?.ticket_no, 'RMA for the command test', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('POST', '/api/assist', { text: `RMA ${vt.ticket_no} ka OEM RMA number VX-77 daal do` });
+    ok(r.status === 200 && r.data.kind === 'confirm' && r.data.confirm.url === `/api/rma/${vt.id}/action` && r.data.confirm.body.action === 'oem_rma' && r.data.confirm.body.data.oem_rma_number === 'VX-77', 'OEM RMA number: confirm card', JSON.stringify(r.data).slice(0, 400));
+    let t0 = await owner('GET', `/api/rma/${vt.id}`);
+    ok(!t0.data.ticket.oem_rma_number, 'nothing changed before Confirm');
+    const logId = r.data.logId;
+    r = await owner(r.data.confirm.method, r.data.confirm.url, r.data.confirm.body);
+    ok(r.status === 200 && r.data.ticket.oem_rma_number === 'VX-77', 'Confirm uses the normal RMA step', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('POST', '/api/assist/done', { id: logId, result: 'confirmed' });
+    ok(r.status === 200, 'command marked done in the log');
+    const tail = vt.ticket_no.slice(-4);
+    r = await owner('POST', '/api/assist', { text: `RMA ${Number(tail)} ka OEM RMA number VX-78 daal do` });
+    ok(r.data.kind === 'message' && /not possible/.test(r.data.text || ''), 'short RMA number found; step not possible in this status explained', JSON.stringify(r.data).slice(0, 300));
+    r = await owner('POST', '/api/assist', { text: 'aaj mausam kaisa hai' });
+    ok(r.data.kind === 'message' && r.data.action === 'unknown', 'unrelated command explained, nothing done');
+    r = await owner('POST', '/api/assist/stt', new Uint8Array(4000).fill(7), { headers: { 'Content-Type': 'audio/webm' } });
+    ok(r.status === 200 && /RMA bana do/.test(r.data.text), 'speech turned into text (Sarvam stand-in)', JSON.stringify(r.data));
+    r = await owner('POST', '/api/assist/stt', new Uint8Array(10), { headers: { 'Content-Type': 'audio/webm' } });
+    ok(r.status === 422, 'empty recording refused');
+    r = await owner('GET', '/api/settings/assist');
+    ok(r.data.used >= 6, 'commands counted for the monthly limit', JSON.stringify(r.data));
+    r = await owner('PUT', '/api/settings/assist', { on: true, limit: 10 });
+    for (let i = 0; i < 6; i++) r = await owner('POST', '/api/assist', { text: 'printer TEBT25370458 ki history' });
+    ok(r.status === 429 && /limit/.test(r.data.error || ''), 'monthly limit stops more commands', JSON.stringify(r.data));
+    r = await owner('PUT', '/api/settings/assist', { on: false, limit: 500 });
+    ok(r.data.on === false, 'turned off again');
+  } finally { amock.kill(); }
+}
+
 console.log('Recovery and reset');
 r = await owner('POST', '/api/auth/logout');
 const phone = client('Chrome on Android');

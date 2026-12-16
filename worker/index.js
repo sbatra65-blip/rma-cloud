@@ -1,4 +1,5 @@
 // API router. Static PWA files are served by Cloudflare's asset handler; only /api/* reaches here.
+import { assistInterpret, assistTranscribe } from './assistai.js';
 import { readConfigPhoto, serialMatches } from './configread.js';
 import { Directory, ROLES, MODULES } from './directory.js';
 import { Company, splitEmails } from './company.js';
@@ -933,6 +934,26 @@ async function handle(request, env, ctx) {
   if (path === '/api/settings/zoho' && method === 'POST') return respond(await ccall(env, user, 'zohoSaveConfig', await body(request)));
   if (path === '/api/settings/zoho' && method === 'DELETE') return respond(await ccall(env, user, 'zohoDisconnect'));
   if (path === '/api/settings/zoho/connect' && method === 'POST') return respond(await ccall(env, user, 'zohoConnect', await body(request)));
+  // Voice / text commands
+  if (path === '/api/assist/status' && method === 'GET') return respond(await ccall(env, user, 'assistStatus'));
+  if (path === '/api/assist' && method === 'POST') {
+    const b = await body(request);
+    const begin = await ccall(env, user, 'assistBegin', { text: b.text, via: b.via });
+    const cmd = await assistInterpret(env, String(b.text).slice(0, 500), begin.ctx);
+    return respond(await ccall(env, user, 'assistResolve', { logId: begin.logId, cmd, said: String(b.text).slice(0, 500) }));
+  }
+  if (path === '/api/assist/stt' && method === 'POST') {
+    const st = await ccall(env, user, 'assistStatus');
+    if (!st.stt) throw Object.assign(new Error('Voice is not switched on. Type the command instead.'), { status: 422 });
+    const len = Number(request.headers.get('content-length') || 0);
+    if (len > 3 * 1024 * 1024) throw Object.assign(new Error('That recording is too long. Keep commands under 30 seconds.'), { status: 413 });
+    const audio = await request.arrayBuffer();
+    if (audio.byteLength > 3 * 1024 * 1024) throw Object.assign(new Error('That recording is too long. Keep commands under 30 seconds.'), { status: 413 });
+    return respond(await assistTranscribe(env, audio, request.headers.get('content-type') || 'audio/webm'));
+  }
+  if (path === '/api/assist/done' && method === 'POST') { const b = await body(request); return respond(await ccall(env, user, 'assistDone', { id: b.id, result: b.result })); }
+  if (path === '/api/settings/assist' && method === 'GET') return respond(await ccall(env, user, 'assistSettings'));
+  if (path === '/api/settings/assist' && method === 'PUT') return respond(await ccall(env, user, 'assistSave', await body(request)));
   if (path === '/api/settings/zoho-writeback' && method === 'GET') return respond(await ccall(env, user, 'zwbSettings'));
   if (path === '/api/settings/zoho-writeback' && method === 'PUT') return respond(await ccall(env, user, 'zwbSave', await body(request)));
   if (path === '/api/settings/zoho-writeback/locations' && method === 'POST') return respond(await ccall(env, user, 'zwbLocations', await body(request)));

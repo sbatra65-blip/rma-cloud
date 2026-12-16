@@ -41,6 +41,15 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
   const [f, setF] = useState(SHARED);
   const [parts, setParts] = useState([newPart()]);
   const [loaded, setLoaded] = useState(false);
+  // Filled from a voice / text command ("… ka head kharab hai, RMA bana do"): serial, part and complaint.
+  useEffect(() => {
+    if (!loaded || id || !query().assist) return;
+    let pf = null;
+    try { pf = JSON.parse(sessionStorage.getItem('rma-prefill') || 'null'); sessionStorage.removeItem('rma-prefill'); } catch { pf = null; }
+    if (!pf) return;
+    setF((x) => ({ ...x, printer_sn: pf.printer_sn || x.printer_sn }));
+    setParts((ps) => ps.map((p, i) => (i ? p : { ...p, faulty_part: pf.faulty_part || p.faulty_part, failure_description: pf.failure_description || p.failure_description })));
+  }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const [loadError, setLoadError] = useState(null);
   const [ticketNo, setTicketNo] = useState('');
   const [status, setStatus] = useState('');

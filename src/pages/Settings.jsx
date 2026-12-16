@@ -193,6 +193,7 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
       <div className="savebar"><button className="btn primary" disabled={busy === 'save'}>{busy === 'save' ? 'Saving…' : 'Save settings'}</button></div>
     </form>
     {user.role === 'Admin' && <MailSenderPanel user={user} />}
+    {user.role === 'Admin' && <AssistPanel />}
     <BulkPhotosPanel boot={boot} reloadBoot={reloadBoot} />
     <PrivacyPanel />
     {user.company.modules?.includes('carepack') && <CarePackSettings s0={s0} reloadBoot={reloadBoot} />}
@@ -295,6 +296,37 @@ function ZohoSettings({ s0, reloadBoot }) {
         {(st.connected || st.secret) && <button type="button" className="btn danger small" disabled={busy === 'dis'} onClick={() => { if (confirm('Disconnect Zoho Books for this company? The saved secret and token are deleted.')) act('dis', () => del('/api/settings/zoho')); }}>Disconnect</button>}
       </div>
       {st.connected && <ZohoWritebackPanel />}
+    </section>
+  );
+}
+
+// Voice / text commands ("Bolo ya likho") — Claude reads the command; nothing changes without Confirm.
+function AssistPanel() {
+  const toast = useToast();
+  const [a, setA] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { get('/api/settings/assist').then(setA).catch(() => {}); }, []);
+  if (!a) return null;
+  async function save(next) {
+    setBusy(true);
+    try { setA(await api('PUT', '/api/settings/assist', next)); toast('Saved — reload the page to see the command bar'); } catch (e) { toast(e.message, true); } finally { setBusy(false); }
+  }
+  return (
+    <section className="panel">
+      <div className="spread"><h2>Voice and text commands</h2><span className={`pill ${a.on ? 'ok' : ''}`}>{a.on ? 'On' : 'Off'}</span></div>
+      <p className="muted small">A "Bolo ya likho" bar on every page. Staff speak or type in English, Hindi or Hinglish, e.g. "TEBT25370458 ka head kharab hai, RMA bana do" or "TSC pe 20 din se pending RMAs".
+        The words (and the customer and OEM names to match against) are sent to Claude by Anthropic to work out the command; spoken commands are first turned into text by Sarvam AI.
+        Nothing is changed until the person presses Confirm, and their role still decides what they can do. Every command is logged.</p>
+      <dl className="cfgvals small" style={{ margin: '8px 0' }}>
+        <div><dt>Claude key</dt><dd>{a.claudeReady ? 'Set' : 'Missing — add ANTHROPIC_API_KEY as a Secret in Cloudflare'}</dd></div>
+        <div><dt>Voice (Sarvam) key</dt><dd>{a.sttReady ? 'Set' : 'Not set — voice works in Chrome / Edge only; add SARVAM_API_KEY for the desktop app'}</dd></div>
+        <div><dt>Used this month</dt><dd>{a.used} of {a.limit}</dd></div>
+      </dl>
+      <div className="row" style={{ alignItems: 'flex-end' }}>
+        <Field label="Monthly limit (commands)"><input type="number" min={10} max={100000} value={a.limit} onChange={(e) => setA({ ...a, limit: e.target.value })} style={{ width: 120 }} /></Field>
+        <button type="button" className="btn ghost small" disabled={busy} onClick={() => save({ on: a.on, limit: a.limit })}>Save limit</button>
+        <button type="button" className={`btn small ${a.on ? 'ghost' : 'primary'}`} disabled={busy || (!a.on && !a.claudeReady)} onClick={() => save({ on: !a.on, limit: a.limit })}>{a.on ? 'Turn off' : 'Turn on'}</button>
+      </div>
     </section>
   );
 }

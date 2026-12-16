@@ -1,3 +1,4 @@
+import CommandBar from './CommandBar.jsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { get, post, setSessionEndedHandler } from './api.js';
 import { broadcastLogout, useIdle } from './idle.js';
@@ -206,6 +207,7 @@ function Shell() {
       <main>
         <div className="print-brand" aria-hidden="true"><CompanyLogo boot={boot} height={44} /><span><b>{user.company.name}</b><small>TrackMyRMA · printed {new Date().toLocaleDateString('en-IN')}</small></span></div>
         <TrialBar user={user} boot={boot} />
+        <CommandBar key={user.email} />
         <div className="page" key={route}>{page}</div></main>
       <nav className="bottomnav" aria-label="Main">
         <Link to="/" aria-current={current('/') ? 'page' : undefined}><Icon name="home" /><span>Home</span></Link>
