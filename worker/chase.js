@@ -16,6 +16,7 @@ const STEPS = {
   AWAITING_OEM_RMA: { label: 'Waiting for OEM RMA number', since: (t) => dateOf(t.oem_email_sent_at) || dateOf(t.updated_at) },
   OEM_RMA_RECEIVED: { label: 'OEM RMA received, not dispatched to OEM', since: (t) => t.oem_rma_assign_date || dateOf(t.updated_at) },
   DISPATCHED_TO_OEM: { label: 'At OEM, part not back', since: (t) => t.oem_dispatch_date || dateOf(t.updated_at) },
+  OEM_PART_SHIPPED: { label: 'Part on the way from OEM, not received', since: (t) => t.oem_ship_date || dateOf(t.updated_at) },
   GOODS_RECEIVED_FROM_OEM: { label: 'Back from OEM, not sent to customer', since: (t) => t.goods_received_date || dateOf(t.updated_at) },
 };
 
@@ -61,7 +62,7 @@ export const chaseMethods = {
         t.created_at, t.updated_at, t.oem_email_sent_at, t.oem_rma_number, t.oem_rma_assign_date, t.oem_dispatch_date, t.goods_received_date,
         o.id AS oem_id, o.name AS oem_name, o.chase_to, o.chase_cc
       FROM tickets t LEFT JOIN models m ON m.id = t.model_id LEFT JOIN products p ON p.id = m.product_id LEFT JOIN oems o ON o.id = p.oem_id
-      WHERE t.status IN ('OPEN','AWAITING_OEM_RMA','OEM_RMA_RECEIVED','DISPATCHED_TO_OEM','GOODS_RECEIVED_FROM_OEM') ORDER BY t.created_at LIMIT 2000`);
+      WHERE t.status IN ('OPEN','AWAITING_OEM_RMA','OEM_RMA_RECEIVED','DISPATCHED_TO_OEM','OEM_PART_SHIPPED','GOODS_RECEIVED_FROM_OEM') ORDER BY t.created_at LIMIT 2000`);
 
     // 2. RMAs stuck in one step for N days (repeat every N days).
     if (plan.stuckDays) {

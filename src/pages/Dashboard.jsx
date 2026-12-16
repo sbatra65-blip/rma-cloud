@@ -4,7 +4,7 @@ import { CoverNote } from './CarePackLink.jsx';
 import { CompanyLogo, CountUp, ErrorPanel, FLOW, Icon, Link, SHORT, ShowToggle, Skeleton, Status, ago, can, navigate, useLoad, useShow } from '../ui.jsx';
 
 const STAGE_COLOR = {
-  OPEN: 'var(--s-open)', AWAITING_OEM_RMA: 'var(--s-await)', OEM_RMA_RECEIVED: 'var(--s-oem)', DISPATCHED_TO_OEM: 'var(--s-toem)',
+  OPEN: 'var(--s-open)', AWAITING_OEM_RMA: 'var(--s-await)', OEM_RMA_RECEIVED: 'var(--s-oem)', DISPATCHED_TO_OEM: 'var(--s-toem)', OEM_PART_SHIPPED: 'var(--s-ship)',
   GOODS_RECEIVED_FROM_OEM: 'var(--s-back)', DISPATCHED_TO_CUSTOMER: 'var(--s-tocust)',
 };
 

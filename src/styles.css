@@ -26,6 +26,7 @@
   --s-await: #b07800;
   --s-oem: #6e68ae;
   --s-toem: #5a80bc;
+  --s-ship: #2f7f9e;
   --s-back: #138da1;
   --s-tocust: #c03a96;
   --s-closed: #4a8f37;
@@ -252,6 +253,7 @@ main { width: 100%; max-width: 1180px; margin: 0 auto; padding: 16px 16px 112px;
 [data-s='AWAITING_OEM_RMA'] { --c: var(--s-await); --sc: var(--s-await); --t: #6b5a00; --b: #fbf5d6; }
 [data-s='OEM_RMA_RECEIVED'] { --c: var(--s-oem); --sc: var(--s-oem); --t: #4e4892; --b: #efeef8; }
 [data-s='DISPATCHED_TO_OEM'] { --c: var(--s-toem); --sc: var(--s-toem); --t: #2c5290; --b: #e6eef9; }
+[data-s='OEM_PART_SHIPPED'] { --c: var(--s-ship); --sc: var(--s-ship); --t: #1d5a72; --b: #def0f6; }
 [data-s='GOODS_RECEIVED_FROM_OEM'] { --c: var(--s-back); --sc: var(--s-back); --t: #0a6878; --b: #ddf3f7; }
 [data-s='DISPATCHED_TO_CUSTOMER'] { --c: var(--s-tocust); --sc: var(--s-tocust); --t: #962070; --b: #fbe8f3; }
 [data-s='CLOSED'] { --c: var(--s-closed); --sc: var(--s-closed); --t: #2e6a22; --b: #e8f4e2; }

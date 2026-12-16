@@ -86,15 +86,27 @@ function nextStep(t) {
     case 'AWAITING_OEM_RMA': return ['Next step: OEM RMA number', t.oem_email_sent_at ? `Emailed to the OEM ${fmtMs(t.oem_email_sent_at)}. Enter the OEM RMA number when it arrives.` : 'Enter the OEM RMA number when the OEM replies.'];
     case 'OEM_RMA_RECEIVED': return ['Next step: dispatch to the OEM', `OEM RMA ${t.oem_rma_number || ''} received. Add it to this month's OEM batch.`];
     case 'DISPATCHED_TO_OEM': { const d = since(t.oem_dispatch_date); return ['Next step: goods back from the OEM', d !== null ? `At the OEM for ${d} day${d === 1 ? '' : 's'}${t.oem_rma_number ? ` (OEM RMA ${t.oem_rma_number})` : ''}.` : 'Waiting for the OEM to send it back.']; }
+    case 'OEM_PART_SHIPPED': return ['Next step: receive the part from the OEM', `${t.oem_ship_via ? `Sent by ${t.oem_ship_via}` : 'The OEM has sent the part'}${t.oem_awb ? `, AWB ${t.oem_awb}` : ''}${t.oem_ship_date ? ` on ${fmtDate(t.oem_ship_date)}` : ''}${t.oem_eta ? `. Expected around ${fmtDate(t.oem_eta)}` : ''}. Mark it received when it arrives.`];
     case 'GOODS_RECEIVED_FROM_OEM': return ['Next step: send it to the customer', 'Create the delivery challan and dispatch.'];
     case 'DISPATCHED_TO_CUSTOMER': return ['Next step: close the RMA', 'Close it once the customer confirms.'];
     default: return null;
   }
 }
 
+// Tracking page for the courier the OEM used (only couriers with a known public tracking address).
+export function trackUrl(via, awb) {
+  const a = encodeURIComponent(String(awb || '').replace(/\s+/g, ''));
+  if (!a) return null;
+  if (/fed\s*-?ex/i.test(via || '')) return `https://www.fedex.com/fedextrack/?trknbr=${a}`;
+  if (/\bdhl\b/i.test(via || '')) return `https://www.dhl.com/in-en/home/tracking.html?tracking-id=${a}`;
+  if (/\bups\b/i.test(via || '')) return `https://www.ups.com/track?tracknum=${a}`;
+  return null;
+}
+
 const ACTIONS = {
   mark_sent: { label: 'Mark sent to OEM', icon: 'mail', cls: 'ghost', help: 'Use this if you emailed the OEM outside the app.' },
   oem_rma: { label: 'Enter OEM RMA #', icon: 'edit', cls: 'primary' },
+  oem_shipped: { label: 'Part on the way from OEM', icon: 'truck', cls: 'ghost' },
   goods_received: { label: 'Goods received from OEM', icon: 'box', cls: 'primary' },
   dispatch_customer: { label: 'Dispatched to customer', icon: 'truck', cls: 'primary' },
   close: { label: 'Close — repaired', icon: 'check', cls: 'ok' },
@@ -287,6 +299,9 @@ export default function RmaDetail({ user, boot, id, onChange }) {
             <dt>OEM email sent</dt><dd>{t.oem_email_sent_at ? `${fmtMs(t.oem_email_sent_at, true)} by ${t.oem_email_sent_by}` : '—'}</dd>
             <dt>Dispatched to OEM</dt><dd>{fmtDate(t.oem_dispatch_date)}</dd>
             <dt>Batch</dt><dd>{t.batch_code ? <Link to={`/batches/${t.batch_code}`}>{t.batch_code}</Link> : '—'}</dd>
+            <dt>Part sent by OEM</dt><dd>{t.oem_ship_via || t.oem_awb ? <>{[t.oem_ship_via, t.oem_ship_from === 'Abroad' ? 'from abroad' : null].filter(Boolean).join(' · ')}{t.oem_awb && <> · AWB <span className="mono">{t.oem_awb}</span>{trackUrl(t.oem_ship_via, t.oem_awb) && <> · <a href={trackUrl(t.oem_ship_via, t.oem_awb)} target="_blank" rel="noopener noreferrer">Track</a></>}</>}{t.oem_ship_date ? ` · sent ${fmtDate(t.oem_ship_date)}` : ''}</> : '—'}</dd>
+            <dt>Expected arrival</dt><dd>{t.oem_eta ? fmtDate(t.oem_eta) : '—'}</dd>
+            {t.oem_ship_note && <><dt>OEM note</dt><dd>{t.oem_ship_note}</dd></>}
             <dt>Goods back from OEM</dt><dd>{fmtDate(t.goods_received_date)}</dd>
             <dt>Received part serial</dt><dd><ReceivedPartSn ticket={t} canEdit={editable} onSaved={() => after('Received part serial saved')} /></dd>
             <dt>Delivery challan</dt><dd>{t.challan_number ? `${t.challan_number} · ${fmtDate(t.challan_date)}` : '—'}</dd>
@@ -342,6 +357,7 @@ function ActionDialog({ action, ticket, settings, onClose, after }) {
   const [d, setD] = useState({
     oem_rma_number: '', oem_rma_assign_date: todayISO(), goods_received_date: todayISO(), received_part_sn: '', noSerial: false,
     dispatch_to_customer_date: todayISO(), challan_number: '', challan_date: todayISO(), dispatch_docket: '', closure_remarks: '',
+    oem_ship_via: ticket.oem_ship_via || '', oem_awb: ticket.oem_awb || '', oem_ship_date: ticket.oem_ship_date || todayISO(), oem_eta: ticket.oem_eta || '', oem_ship_note: '',
   });
   const [errors, setErrors] = useState({});
   const [challanPdf, setChallanPdf] = useState(null);
@@ -381,6 +397,15 @@ function ActionDialog({ action, ticket, settings, onClose, after }) {
           </Field>
           {errors.sameAsk && <label className="check"><input type="checkbox" checked={confirmSame} onChange={(e) => setConfirmSame(e.target.checked)} />The OEM gave one RMA # for several tickets — use it anyway</label>}
           <Field label="Received on"><input type="date" max={todayISO()} value={d.oem_rma_assign_date} onChange={set('oem_rma_assign_date')} /></Field>
+        </>}
+        {action === 'oem_shipped' && <>
+          <div className="fields">
+            <Field label="Sent by" hint="Courier or the OEM's service provider, e.g. FedEx, R-Logic"><input type="text" autoFocus value={d.oem_ship_via} onChange={set('oem_ship_via')} /></Field>
+            <Field label="AWB / docket number"><input type="text" className="upper" value={d.oem_awb} onChange={set('oem_awb')} /></Field>
+            <Field label="Dispatched on"><input type="date" max={todayISO()} value={d.oem_ship_date} onChange={set('oem_ship_date')} /></Field>
+            <Field label="Expected arrival"><input type="date" value={d.oem_eta} onChange={set('oem_eta')} /></Field>
+          </div>
+          <Field label="Note"><input type="text" value={d.oem_ship_note} onChange={set('oem_ship_note')} /></Field>
         </>}
         {action === 'goods_received' && <>
           <Field label={headPart ? 'Serial number of the head received' : 'Serial number of the part received'} required={headPart && !d.noSerial} error={errors.received_part_sn}

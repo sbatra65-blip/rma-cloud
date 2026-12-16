@@ -11,6 +11,7 @@ import { mailSenderMethods } from './mailsender.js';
 import { chaseMethods, migrateChase } from './chase.js';
 import { convZohoMethods } from './convzoho.js';
 import { assistMethods } from './assist.js';
+import { migrateOemMail, oemMailMethods } from './oemmail.js';
 import { DurableObject } from 'cloudflare:workers';
 import { uuid } from './crypto.js';
 import { Checker, ValidationError, today, istParts, daysBetween } from './validate.js';
@@ -25,6 +26,7 @@ export const STATUS = {
   AWAITING: 'AWAITING_OEM_RMA',
   OEM_RECEIVED: 'OEM_RMA_RECEIVED',
   DISPATCHED_OEM: 'DISPATCHED_TO_OEM',
+  OEM_SHIPPED: 'OEM_PART_SHIPPED',
   GOODS_RECEIVED: 'GOODS_RECEIVED_FROM_OEM',
   DISPATCHED_CUSTOMER: 'DISPATCHED_TO_CUSTOMER',
   CLOSED: 'CLOSED',
@@ -37,6 +39,7 @@ export const STATUS_LABELS = {
   AWAITING_OEM_RMA: 'Awaiting OEM RMA',
   OEM_RMA_RECEIVED: 'OEM RMA Received',
   DISPATCHED_TO_OEM: 'Dispatched to OEM',
+  OEM_PART_SHIPPED: 'Part on the way from OEM',
   GOODS_RECEIVED_FROM_OEM: 'Goods Received from OEM',
   DISPATCHED_TO_CUSTOMER: 'Dispatched to Customer',
   CLOSED: 'Closed',
@@ -51,7 +54,7 @@ const IMPORT_STATUS = {
   open: 'OPEN', new: 'OPEN', raised: 'OPEN', pending: 'OPEN',
   'sent to tsc': 'AWAITING_OEM_RMA', 'awaiting rma': 'AWAITING_OEM_RMA', 'email sent': 'AWAITING_OEM_RMA', 'sent to oem': 'AWAITING_OEM_RMA',
   'rma received': 'OEM_RMA_RECEIVED', 'tsc approved': 'OEM_RMA_RECEIVED', 'oem rma received': 'OEM_RMA_RECEIVED',
-  'dispatched to tsc': 'DISPATCHED_TO_OEM', 'shipped to oem': 'DISPATCHED_TO_OEM', 'dispatched to oem': 'DISPATCHED_TO_OEM',
+  'part on the way': 'OEM_PART_SHIPPED', 'shipped by oem': 'OEM_PART_SHIPPED', 'dispatched to tsc': 'DISPATCHED_TO_OEM', 'shipped to oem': 'DISPATCHED_TO_OEM', 'dispatched to oem': 'DISPATCHED_TO_OEM',
   'received from tsc': 'GOODS_RECEIVED_FROM_OEM', 'goods in': 'GOODS_RECEIVED_FROM_OEM', 'received from oem': 'GOODS_RECEIVED_FROM_OEM',
   'sent to customer': 'DISPATCHED_TO_CUSTOMER', 'challan done': 'DISPATCHED_TO_CUSTOMER', 'dispatched to customer': 'DISPATCHED_TO_CUSTOMER',
   closed: 'CLOSED', done: 'CLOSED', complete: 'CLOSED',
@@ -163,7 +166,7 @@ export class Company extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    ctx.blockConcurrencyWhile(async () => { this.migrate(); migrateChase(this.sql); });
+    ctx.blockConcurrencyWhile(async () => { this.migrate(); migrateChase(this.sql); migrateOemMail(this.sql); });
   }
 
   // Transactions that block deleting the company from the console (masters and settings do not count).
@@ -482,7 +485,7 @@ export class Company extends DurableObject {
       draftUpdate: 'edit', draftDelete: 'edit', draftCount: 'read', bulkPhotosSet: 'admin',
       draftConfigPhotos: 'edit', draftConfigSave: 'edit', configReadSet: 'admin',
       // printer conversions / upgrades
-      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convZohoItems: 'edit', convZohoSerials: 'edit', convZohoPlan: 'edit', convZohoPost: 'admin', assistStatus: 'read', assistSettings: 'admin', assistSave: 'admin', assistBegin: 'read', assistResolve: 'read', assistDone: 'read', convZohoRefresh: 'edit', convZohoRequest: 'edit', convZohoCancel: 'edit', zwbSettings: 'read', zwbSave: 'admin', zwbLocations: 'admin', convVendorAdd: 'edit',
+      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convZohoItems: 'edit', convZohoSerials: 'edit', convZohoPlan: 'edit', convZohoPost: 'admin', oemMailSettings: 'admin', oemMailSave: 'admin', oemMailLog: 'manage', oemMailCheckNow: 'admin', oemMailRun: 'system', assistStatus: 'read', assistSettings: 'admin', assistSave: 'admin', assistBegin: 'read', assistResolve: 'read', assistDone: 'read', convZohoRefresh: 'edit', convZohoRequest: 'edit', convZohoCancel: 'edit', zwbSettings: 'read', zwbSave: 'admin', zwbLocations: 'admin', convVendorAdd: 'edit',
       convEmailDefaults: 'edit', convEmailBuild: 'edit', convEmailRecord: 'edit', convAck: 'edit', convDelete: 'manage',
       // manage: Admin and Manager (masters, import)
       saveMaster: 'manage', deleteMaster: 'manage', importTickets: 'manage', importCustomers: 'manage',
@@ -605,7 +608,7 @@ export class Company extends DurableObject {
     const id = r.id ? Number(r.id) : null;
     if (kind === 'oems') {
       const c = new Checker(r).text('code', { required: true, max: 40, label: 'Code' }).text('name', { required: true, max: 200, label: 'Name' }).bool('active')
-        .text('chase_to', { max: 1000, label: 'Reminder emails To' }).text('chase_cc', { max: 1000, label: 'Reminder emails Cc' });
+        .text('chase_to', { max: 1000, label: 'Reminder emails To' }).text('chase_cc', { max: 1000, label: 'Reminder emails Cc' }).text('rma_provider', { max: 60, label: 'RMA service provider' });
       for (const k of ['chase_to', 'chase_cc']) {
         const bad = splitEmails(c.out[k], true).filter((e) => !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(e));
         if (bad.length) c.fail(k, `Not a valid email: ${bad[0]}`);
@@ -616,8 +619,9 @@ export class Company extends DurableObject {
       const chaseCc = splitEmails(v.chase_cc).join(', ') || null;
       const clash = this.one('SELECT id FROM oems WHERE code = ? AND id != ?', v.code, id || 0);
       if (clash) throw new ValidationError({ code: 'Another OEM already uses this code' });
-      if (id) this.sql.exec('UPDATE oems SET code = ?, name = ?, active = ?, chase_to = ?, chase_cc = ? WHERE id = ?', v.code, v.name, v.active, chaseTo, chaseCc, id);
-      else this.sql.exec('INSERT INTO oems (code, name, active, created_at, chase_to, chase_cc) VALUES (?,?,1,?,?,?)', v.code, v.name, now, chaseTo, chaseCc);
+      migrateOemMail(this.sql);
+      if (id) this.sql.exec('UPDATE oems SET code = ?, name = ?, active = ?, chase_to = ?, chase_cc = ?, rma_provider = ? WHERE id = ?', v.code, v.name, v.active, chaseTo, chaseCc, v.rma_provider || null, id);
+      else this.sql.exec('INSERT INTO oems (code, name, active, created_at, chase_to, chase_cc, rma_provider) VALUES (?,?,1,?,?,?,?)', v.code, v.name, now, chaseTo, chaseCc, v.rma_provider || null);
     } else if (kind === 'products') {
       const v = new Checker(r).int('oem_id', { required: true, label: 'OEM' }).text('code', { required: true, max: 40, label: 'Code' })
         .text('name', { required: true, max: 200, label: 'Name' }).bool('active').done();
@@ -926,8 +930,9 @@ export class Company extends DurableObject {
     switch (t.status) {
       case STATUS.OPEN: return ['mark_sent', 'oem_rma'];
       case STATUS.AWAITING: return ['oem_rma'];
-      case STATUS.OEM_RECEIVED: return ['goods_received'];
-      case STATUS.DISPATCHED_OEM: return ['goods_received'];
+      case STATUS.OEM_RECEIVED: return ['goods_received', 'oem_shipped'];
+      case STATUS.DISPATCHED_OEM: return ['goods_received', 'oem_shipped'];
+      case STATUS.OEM_SHIPPED: return ['goods_received', 'oem_shipped'];
       case STATUS.GOODS_RECEIVED: return ['dispatch_customer'];
       case STATUS.DISPATCHED_CUSTOMER: return ['close', 'close_returned'];
       default: return [];
@@ -962,6 +967,14 @@ export class Company extends DurableObject {
       set = { status: STATUS.GOODS_RECEIVED, goods_received_date: v.goods_received_date || d };
       if (rsn) Object.assign(set, { received_part_sn: rsn, received_part_sn_norm: normSn(rsn), received_part_at: now, received_part_by: user.name });
       note = rsn ? `Received part serial ${rsn}` : null;
+    } else if (action === 'oem_shipped') {
+      const v = new Checker(data).text('oem_ship_via', { max: 60, label: 'Sent by' }).text('oem_awb', { max: 60, label: 'AWB / docket' })
+        .date('oem_ship_date', { label: 'Dispatch date', notFuture: true }).text('oem_ship_note', { max: 300, label: 'Note' })
+        .text('oem_ship_from', { max: 20, label: 'Sent from' }).date('oem_eta', { label: 'Expected arrival' }).done();
+      set = { status: STATUS.OEM_SHIPPED, oem_ship_via: v.oem_ship_via || t.oem_ship_via || null, oem_awb: v.oem_awb ? String(v.oem_awb).replace(/\s+/g, '') : (t.oem_awb || null),
+        oem_ship_date: v.oem_ship_date || t.oem_ship_date || null, oem_ship_note: v.oem_ship_note || t.oem_ship_note || null,
+        oem_ship_from: v.oem_ship_from || t.oem_ship_from || null, oem_eta: v.oem_eta || t.oem_eta || null };
+      note = [set.oem_ship_via, set.oem_awb && `AWB ${set.oem_awb}`, set.oem_ship_date, set.oem_eta && `expected ${set.oem_eta}`, v.oem_ship_note].filter(Boolean).join(' · ') || null;
     } else if (action === 'dispatch_customer') {
       const v = new Checker(data).date('dispatch_to_customer_date', { label: 'Dispatch date', notFuture: true })
         .text('challan_number', { max: 100, label: 'Challan number' }).date('challan_date', { label: 'Challan date', notFuture: true })
@@ -993,7 +1006,7 @@ export class Company extends DurableObject {
     if (t.challan_number || t.challan_date) return { ok: false, reason: 'Cannot delete — delivery challan already recorded.' };
     if (t.dispatch_to_customer_date) return { ok: false, reason: 'Cannot delete — already dispatched to customer.' };
     if (t.closed_at || CLOSED_SET.includes(t.status)) return { ok: false, reason: 'Cannot delete — ticket is closed.' };
-    if ([STATUS.DISPATCHED_OEM, STATUS.GOODS_RECEIVED, STATUS.DISPATCHED_CUSTOMER].includes(t.status)) {
+    if ([STATUS.DISPATCHED_OEM, STATUS.OEM_SHIPPED, STATUS.GOODS_RECEIVED, STATUS.DISPATCHED_CUSTOMER].includes(t.status)) {
       return { ok: false, reason: `Cannot delete — status is ${label(t.status)} (OEM chain started).` };
     }
     if (t.status === STATUS.OEM_RECEIVED || t.oem_rma_number) {
@@ -1584,4 +1597,4 @@ export function parseLooseDate(v) {
   return { date, ms };
 }
 
-Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods);
+Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods, oemMailMethods);

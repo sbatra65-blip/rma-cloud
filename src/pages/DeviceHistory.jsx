@@ -5,7 +5,7 @@ import { CoverNote } from './CarePackLink.jsx';
 import { COMPLETED, CountUp, Empty, ErrorPanel, Icon, Link, ReceivedPartSn, SHORT, ShowToggle, Skeleton, Status, can, fmtDate, fmtMs, navigate, todayISO, useShow } from '../ui.jsx';
 
 const STAGE_COLOR = {
-  OPEN: 'var(--s-open)', AWAITING_OEM_RMA: 'var(--s-await)', OEM_RMA_RECEIVED: 'var(--s-oem)', DISPATCHED_TO_OEM: 'var(--s-toem)',
+  OPEN: 'var(--s-open)', AWAITING_OEM_RMA: 'var(--s-await)', OEM_RMA_RECEIVED: 'var(--s-oem)', DISPATCHED_TO_OEM: 'var(--s-toem)', OEM_PART_SHIPPED: 'var(--s-ship)',
   GOODS_RECEIVED_FROM_OEM: 'var(--s-back)', DISPATCHED_TO_CUSTOMER: 'var(--s-tocust)', CLOSED: 'var(--ok)',
 };
 

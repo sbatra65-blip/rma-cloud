@@ -118,7 +118,8 @@ export function EditDialog({ kind, record, masters, onClose, onSaved }) {
           </>}
           {kind === 'oems' && <>{text('code', 'Code', { req: true, upper: true, hint: 'e.g. TSC' })}{text('name', 'Name', { req: true })}
             {text('chase_to', 'Reminder emails To', { wide: true, hint: 'Optional. Who gets reminders about this OEM\'s pending RMAs. Empty = the OEM email To/Cc in Company settings. Separate with commas.' })}
-            {text('chase_cc', 'Reminder emails Cc', { wide: true })}</>}
+            {text('chase_cc', 'Reminder emails Cc', { wide: true })}
+            {text('rma_provider', 'RMA service provider', { hint: 'Optional, e.g. R-Logic. When an OEM email says the part will be sent by them, the RMA shows "Part on the way from OEM".' })}</>}
           {kind === 'products' && <>
             <Field label="OEM" required error={errors.oem_id} className="wide">
               <select value={f.oem_id || ''} onChange={set('oem_id')}><option value="">Choose…</option>{masters.oems.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>

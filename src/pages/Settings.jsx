@@ -194,6 +194,7 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
     </form>
     {user.role === 'Admin' && <MailSenderPanel user={user} />}
     {user.role === 'Admin' && <AssistPanel />}
+    {user.role === 'Admin' && <OemMailPanel />}
     <BulkPhotosPanel boot={boot} reloadBoot={reloadBoot} />
     <PrivacyPanel />
     {user.company.modules?.includes('carepack') && <CarePackSettings s0={s0} reloadBoot={reloadBoot} />}
@@ -278,7 +279,7 @@ function ZohoSettings({ s0, reloadBoot }) {
       <div className="spread"><h2>Zoho Books</h2><span className={`pill ${st.connected ? 'ok' : 'warn'}`}>{st.connected ? 'Connected' : 'Not connected'}</span></div>
       <p className="muted small">Used to load sales invoices and OEM POs for care packs, to create delivery challans, and to pick models, parts and serial numbers from Zoho stock in Conversions. Each company connects its own Zoho organisation.
         In <a href="https://api-console.zoho.com" target="_blank" rel="noreferrer">api-console.zoho.com</a> create a <b>Self Client</b>, copy its Client ID and Secret here, then generate a grant code with scope
-        <code className="mono"> ZohoBooks.invoices.READ,ZohoBooks.purchaseorders.READ,ZohoBooks.contacts.READ,ZohoBooks.deliverychallans.CREATE,ZohoBooks.settings.READ,ZohoBooks.items.READ,ZohoInventory.items.READ,ZohoInventory.settings.READ,ZohoInventory.inventoryadjustments.CREATE,ZohoInventory.inventoryadjustments.READ</code> and paste it below.</p>
+        <code className="mono"> ZohoBooks.invoices.READ,ZohoBooks.purchaseorders.READ,ZohoBooks.contacts.READ,ZohoBooks.deliverychallans.CREATE,ZohoBooks.settings.READ,ZohoBooks.items.READ,ZohoInventory.items.READ,ZohoInventory.settings.READ,ZohoInventory.inventoryadjustments.CREATE,ZohoInventory.inventoryadjustments.READ,ZohoMail.accounts.READ,ZohoMail.folders.READ,ZohoMail.messages.READ</code> and paste it below.</p>
       {msg && <div className={msg.ok ? 'notice' : 'formerror'} style={{ marginTop: 10 }}>{msg.text}</div>}
       <form className="fields" style={{ marginTop: 12 }} onSubmit={(e) => { e.preventDefault(); act('save', () => post('/api/settings/zoho', f)).then((r) => { if (r) { toast('Zoho details saved'); setF({ ...f, client_secret: '' }); } }); }}>
         <Field label="Data centre"><select value={f.dc} onChange={set('dc')}>{[['in', 'India (.in)'], ['com', 'US (.com)'], ['eu', 'Europe (.eu)'], ['au', 'Australia (.com.au)'], ['jp', 'Japan (.jp)'], ['ca', 'Canada (.ca)'], ['sa', 'Saudi (.sa)']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
@@ -296,6 +297,75 @@ function ZohoSettings({ s0, reloadBoot }) {
         {(st.connected || st.secret) && <button type="button" className="btn danger small" disabled={busy === 'dis'} onClick={() => { if (confirm('Disconnect Zoho Books for this company? The saved secret and token are deleted.')) act('dis', () => del('/api/settings/zoho')); }}>Disconnect</button>}
       </div>
       {st.connected && <ZohoWritebackPanel />}
+    </section>
+  );
+}
+
+// OEM case emails → RMA updates (hourly 10 am – 6 pm, Mon–Sat). Mailboxes are only read.
+function OemMailPanel() {
+  const toast = useToast();
+  const [c, setC] = useState(null);
+  const [pass, setPass] = useState('');
+  const [log, setLog] = useState(null);
+  const [busy, setBusy] = useState('');
+  const load = () => get('/api/settings/oem-mail').then((x) => setC({ ...x, providers: Object.fromEntries((x.oems || []).map((o) => [o.id, o.rma_provider || ''])) })).catch(() => {});
+  useEffect(() => { load(); }, []);
+  if (!c) return null;
+  const setI = (k) => (e) => setC({ ...c, imap: { ...c.imap, [k]: e.target.value } });
+  async function save() {
+    setBusy('save');
+    try {
+      const r = await api('PUT', '/api/settings/oem-mail', { on: c.on, zohoOn: c.zohoOn, zohoFolder: c.zohoFolder, imapOn: c.imapOn, imap: { ...c.imap, pass: pass || undefined },
+        senders: c.senders, daysIndia: c.daysIndia, daysAbroad: c.daysAbroad ?? '', notifyCustomer: c.notifyCustomer, providers: c.providers });
+      setPass(''); setC({ ...r, providers: Object.fromEntries((r.oems || []).map((o) => [o.id, o.rma_provider || ''])) }); toast('Saved');
+    } catch (e) { toast(e.message, true); } finally { setBusy(''); }
+  }
+  async function check() {
+    setBusy('check');
+    try { const r = await post('/api/oem-mail/check', {}); toast(`Read ${r.read} new email${r.read === 1 ? '' : 's'} · ${r.updated} RMA update${r.updated === 1 ? '' : 's'}${r.problems?.length ? ` · ${r.problems.join(' ')}` : ''}`, !!r.problems?.length); load(); showLog(); }
+    catch (e) { toast(e.message, true); } finally { setBusy(''); }
+  }
+  async function showLog() { try { setLog((await get('/api/oem-mail/log')).rows); } catch (e) { toast(e.message, true); } }
+  const L = c.last;
+  return (
+    <section className="panel">
+      <div className="spread"><h2>OEM case emails → RMAs</h2><span className={`pill ${c.on ? 'ok' : ''}`}>{c.on ? 'On' : 'Off'}</span></div>
+      <p className="muted small">Every hour from 10 am to 6 pm, Monday to Saturday, TrackMyRMA reads new OEM case emails (subject like "T6304_T6EV3422333130_Printhead - Case #: 00774634") and updates the matching RMA:
+        the case number becomes the OEM RMA number; "we will arrange by R-Logic" or a courier with AWB makes it <b>Part on the way from OEM</b> with the expected arrival date.
+        Mailboxes are only read — nothing is marked, moved or deleted. Every email read is listed below.</p>
+      <label className="check"><input type="checkbox" checked={c.on} onChange={(e) => setC({ ...c, on: e.target.checked })} /> Read OEM emails every hour (10 am – 6 pm, Mon–Sat)</label>
+      <h3 className="subhead">Mailboxes</h3>
+      <label className="check"><input type="checkbox" checked={c.zohoOn} onChange={(e) => setC({ ...c, zohoOn: e.target.checked })} /> The Zoho mailbox connected for Zoho Books (needs the mail permissions in the Zoho scope above)</label>
+      {c.zohoOn && <Field label="Folder to read (plus Inbox)"><input type="text" value={c.zohoFolder} onChange={(e) => setC({ ...c, zohoFolder: e.target.value })} style={{ maxWidth: 260 }} /></Field>}
+      <label className="check"><input type="checkbox" checked={c.imapOn} onChange={(e) => setC({ ...c, imapOn: e.target.checked })} /> Another mailbox by IMAP (e.g. jagdish@) — turn IMAP on for it and use an app password</label>
+      {c.imapOn && <div className="fields">
+        <Field label="Mailbox address"><input type="email" value={c.imap.user} onChange={setI('user')} placeholder="name@yourcompany.com" /></Field>
+        <Field label="App password" hint={c.imapHasPass ? 'Saved. Type a new one only to change it.' : 'The mailbox owner types it here; never send it by chat or email.'}><input type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} /></Field>
+        <Field label="IMAP server" hint="Zoho Mail with your own domain: imappro.zoho.com (India: imappro.zoho.in)"><input type="text" value={c.imap.host} onChange={setI('host')} /></Field>
+        <Field label="Folder"><input type="text" value={c.imap.folder} onChange={setI('folder')} /></Field>
+      </div>}
+      <Field label="OEM sender addresses (part of the address)" hint="Emails from these, or with &quot;Case #&quot; in the subject, are read"><input type="text" value={c.senders} onChange={(e) => setC({ ...c, senders: e.target.value })} /></Field>
+      <h3 className="subhead">RMA service provider per OEM</h3>
+      <div className="fields">{(c.oems || []).map((o) => <Field key={o.id} label={`${o.code} sends parts by`} hint="e.g. R-Logic"><input type="text" value={c.providers[o.id] || ''} onChange={(e) => setC({ ...c, providers: { ...c.providers, [o.id]: e.target.value } })} /></Field>)}</div>
+      <h3 className="subhead">Expected arrival</h3>
+      <div className="fields">
+        <Field label="Days to arrive when sent from India"><input type="number" min={0} max={90} value={c.daysIndia} onChange={(e) => setC({ ...c, daysIndia: e.target.value })} /></Field>
+        <Field label="Days to arrive when sent from abroad" hint="Empty = no expected date for parts from abroad"><input type="number" min={0} max={120} value={c.daysAbroad ?? ''} onChange={(e) => setC({ ...c, daysAbroad: e.target.value })} /></Field>
+      </div>
+      <label className="check"><input type="checkbox" checked={c.notifyCustomer} onChange={(e) => setC({ ...c, notifyCustomer: e.target.checked })} /> Email the customer when the OEM has dispatched their part (with the expected date; only if customer updates are on)</label>
+      {L && <p className="small muted" style={{ marginTop: 8 }}>Last check {new Date(L.at).toLocaleString('en-IN')} ({L.by}): {L.read} new email{L.read === 1 ? '' : 's'}, {L.updated} RMA update{L.updated === 1 ? '' : 's'}{L.check ? `, ${L.check} to check` : ''}.{L.problems?.length ? ` Problem: ${L.problems.join(' ')}` : ''}</p>}
+      <div className="row" style={{ marginTop: 10 }}>
+        <button type="button" className="btn primary small" disabled={busy === 'save'} onClick={save}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
+        <button type="button" className="btn ghost small" disabled={busy === 'check'} onClick={check}>{busy === 'check' ? 'Reading…' : 'Check now'}</button>
+        <button type="button" className="btn ghost small" onClick={showLog}>Show email log</button>
+      </div>
+      {log && <div className="tablewrap" style={{ marginTop: 10 }}><table className="data">
+        <thead><tr><th>Read</th><th>Email</th><th>From</th><th>RMA</th><th>Result</th></tr></thead>
+        <tbody>{log.length ? log.map((r) => <tr key={r.key}><td className="small">{new Date(r.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
+          <td className="small">{r.subject}</td><td className="small">{r.source}</td>
+          <td>{r.ticket_id ? <a href={`/rma/${r.ticket_id}`} className="mono">{r.ticket_no}</a> : '—'}</td>
+          <td className={`small ${r.result === 'updated' ? 'ok-text' : ['check', 'no match', 'error'].includes(r.result) ? 'warn-text' : 'muted'}`}><b>{r.result}</b> {r.detail}</td></tr>)
+          : <tr><td colSpan={5} className="muted">No emails read yet.</td></tr>}</tbody></table></div>}
     </section>
   );
 }

@@ -70,9 +70,9 @@ export const todayISO = () => {
 export const ageDays = (ms) => Math.max(0, Math.floor((Date.now() - ms) / 86400000));
 
 // ---------- Workflow ----------
-export const FLOW = ['OPEN', 'AWAITING_OEM_RMA', 'OEM_RMA_RECEIVED', 'DISPATCHED_TO_OEM', 'GOODS_RECEIVED_FROM_OEM', 'DISPATCHED_TO_CUSTOMER', 'CLOSED'];
+export const FLOW = ['OPEN', 'AWAITING_OEM_RMA', 'OEM_RMA_RECEIVED', 'DISPATCHED_TO_OEM', 'OEM_PART_SHIPPED', 'GOODS_RECEIVED_FROM_OEM', 'DISPATCHED_TO_CUSTOMER', 'CLOSED'];
 export const SHORT = {
-  OPEN: 'Open', AWAITING_OEM_RMA: 'Awaiting OEM', OEM_RMA_RECEIVED: 'OEM RMA #', DISPATCHED_TO_OEM: 'At OEM',
+  OPEN: 'Open', AWAITING_OEM_RMA: 'Awaiting OEM', OEM_RMA_RECEIVED: 'OEM RMA #', DISPATCHED_TO_OEM: 'At OEM', OEM_PART_SHIPPED: 'Part coming',
   GOODS_RECEIVED_FROM_OEM: 'Back from OEM', DISPATCHED_TO_CUSTOMER: 'To customer', CLOSED: 'Closed', CLOSED_RETURNED: 'Returned',
 };
 export function Status({ s, label }) {

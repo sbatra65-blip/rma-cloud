@@ -6,8 +6,8 @@
 const isHeadPart = (p) => /\b(print\s*)?head\b|\btph\b|printhead/i.test(String(p || '')) && !/cable|sensor|bracket|spring|cover|lever|connector|cleaner|pen/i.test(String(p || ''));
 
 // Same values as STATUS in company.js (not imported, to avoid a circular import).
-const STATUS = { OPEN: 'OPEN', AWAITING: 'AWAITING_OEM_RMA', OEM_RECEIVED: 'OEM_RMA_RECEIVED', DISPATCHED_OEM: 'DISPATCHED_TO_OEM', GOODS_RECEIVED: 'GOODS_RECEIVED_FROM_OEM', DISPATCHED_CUSTOMER: 'DISPATCHED_TO_CUSTOMER' };
-const STATUS_LABELS = { OPEN: 'Open', AWAITING_OEM_RMA: 'Awaiting OEM RMA', OEM_RMA_RECEIVED: 'OEM RMA Received', DISPATCHED_TO_OEM: 'Dispatched to OEM', GOODS_RECEIVED_FROM_OEM: 'Goods Received from OEM', DISPATCHED_TO_CUSTOMER: 'Dispatched to Customer', CLOSED: 'Closed', CLOSED_RETURNED: 'Closed – Returned' };
+const STATUS = { OPEN: 'OPEN', AWAITING: 'AWAITING_OEM_RMA', OEM_RECEIVED: 'OEM_RMA_RECEIVED', DISPATCHED_OEM: 'DISPATCHED_TO_OEM', OEM_SHIPPED: 'OEM_PART_SHIPPED', GOODS_RECEIVED: 'GOODS_RECEIVED_FROM_OEM', DISPATCHED_CUSTOMER: 'DISPATCHED_TO_CUSTOMER' };
+const STATUS_LABELS = { OPEN: 'Open', AWAITING_OEM_RMA: 'Awaiting OEM RMA', OEM_RMA_RECEIVED: 'OEM RMA Received', DISPATCHED_TO_OEM: 'Dispatched to OEM', OEM_PART_SHIPPED: 'Part on the way from OEM', GOODS_RECEIVED_FROM_OEM: 'Goods Received from OEM', DISPATCHED_TO_CUSTOMER: 'Dispatched to Customer', CLOSED: 'Closed', CLOSED_RETURNED: 'Closed – Returned' };
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 const snNorm = (s) => String(s || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
@@ -16,10 +16,10 @@ export const ASSIST_PARTS = ['Head', 'Platen roller', 'Main board', 'Power suppl
 const GROUPS = {
   open: [STATUS.OPEN],
   awaiting_oem_rma: [STATUS.OPEN, STATUS.AWAITING],
-  at_oem: [STATUS.OEM_RECEIVED, STATUS.DISPATCHED_OEM],
+  at_oem: [STATUS.OEM_RECEIVED, STATUS.DISPATCHED_OEM, STATUS.OEM_SHIPPED],
   back_from_oem: [STATUS.GOODS_RECEIVED],
   sent_to_customer: [STATUS.DISPATCHED_CUSTOMER],
-  not_closed: [STATUS.OPEN, STATUS.AWAITING, STATUS.OEM_RECEIVED, STATUS.DISPATCHED_OEM, STATUS.GOODS_RECEIVED, STATUS.DISPATCHED_CUSTOMER],
+  not_closed: [STATUS.OPEN, STATUS.AWAITING, STATUS.OEM_RECEIVED, STATUS.DISPATCHED_OEM, STATUS.OEM_SHIPPED, STATUS.GOODS_RECEIVED, STATUS.DISPATCHED_CUSTOMER],
 };
 const PAGES = { dashboard: '/', rmas: '/rma', new_rma: '/rma/new', batches: '/batches', conversions: '/conversions', new_conversion: '/conversions/new', care_packs: '/care-packs', reminders: '/reminders', reports: '/reports', devices: '/devices' };
 const monthStart = () => {

@@ -40,7 +40,7 @@
   // 09:00 IST (03:30 UTC): reminder emails and emailed backups.
   // Every 10 minutes from 01:30 to 05:20 IST (20:00-23:50 UTC): offsite backup runs (only when OFFSITE_* is set).
   // Many short runs, because the Free plan allows 50 storage requests per run.
-  "triggers": { "crons": ["30 3 * * *", "*/10 20-23 * * *"] },
+  "triggers": { "crons": ["30 3 * * *", "*/10 20-23 * * *", "30 4-12 * * 1-6"] },
 
   "vars": {
     "APP_NAME": "TrackMyRMA",

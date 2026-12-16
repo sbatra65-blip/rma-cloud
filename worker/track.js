@@ -38,7 +38,7 @@ export function migrateV5(sql) {
 // What the customer sees: five plain steps instead of the internal stages.
 export const TRACK_STEPS = ['Received', 'With the manufacturer', 'Back at the service centre', 'Dispatched to you', 'Completed'];
 const STEP_OF = {
-  OPEN: 0, AWAITING_OEM_RMA: 1, OEM_RMA_RECEIVED: 1, DISPATCHED_TO_OEM: 1,
+  OPEN: 0, AWAITING_OEM_RMA: 1, OEM_RMA_RECEIVED: 1, DISPATCHED_TO_OEM: 1, OEM_PART_SHIPPED: 1,
   GOODS_RECEIVED_FROM_OEM: 2, DISPATCHED_TO_CUSTOMER: 3, CLOSED: 4, CLOSED_RETURNED: 4,
 };
 const MESSAGE = {
@@ -46,6 +46,7 @@ const MESSAGE = {
   AWAITING_OEM_RMA: 'We have raised the claim with the manufacturer and are waiting for their approval.',
   OEM_RMA_RECEIVED: 'The manufacturer has approved the claim. We are preparing the shipment to them.',
   DISPATCHED_TO_OEM: 'Your item is on its way to the manufacturer for repair or replacement.',
+  OEM_PART_SHIPPED: 'The manufacturer has dispatched the replacement part to us.',
   GOODS_RECEIVED_FROM_OEM: 'The repaired or replacement part is back with us. We will dispatch it to you shortly.',
   DISPATCHED_TO_CUSTOMER: 'Your item has been dispatched to you.',
   CLOSED: 'This return is complete. Thank you for your patience.',
@@ -69,7 +70,9 @@ export const trackMethods = {
 
   // Called wherever an RMA moves to a new stage. Only queues; the Worker sends after the change is saved.
   queueCustomerNotice(ticketId, status) {
-    if (!NOTIFY.includes(status)) return;
+    // "Part on the way from OEM" goes to the customer only if that switch is on (Company settings → OEM emails).
+    const extra = status === 'OEM_PART_SHIPPED' && this.one("SELECT value FROM meta WHERE key = 'oemmail:notify_customer'")?.value === '1';
+    if (!NOTIFY.includes(status) && !extra) return;
     if (this.settings().customer_updates !== '1') return;
     const t = this.one('SELECT customer_email, ship_to_email, is_imported FROM tickets WHERE id = ?', ticketId);
     if (!t || t.is_imported || !customerEmail(t)) return;
@@ -87,7 +90,7 @@ export const trackMethods = {
     const dates = [istDate(t.created_at), t.oem_dispatch_date || istDate(t.oem_email_sent_at), t.goods_received_date, t.dispatch_to_customer_date, istDate(t.closed_at)];
     return {
       ticketNo: t.ticket_no, status: t.status, step, returned: t.status === 'CLOSED_RETURNED',
-      message: MESSAGE[t.status] || '',
+      message: `${MESSAGE[t.status] || ''}${t.status === 'OEM_PART_SHIPPED' && t.oem_eta ? ` Expected at our service centre around ${t.oem_eta}.` : ''}`,
       steps: TRACK_STEPS.map((label, i) => ({ label: i === 4 && t.status === 'CLOSED_RETURNED' ? 'Closed – returned' : label, date: i <= step ? dates[i] || null : null, done: i < step || (i === step && step === 4), current: i === step && step < 4 })),
       item: [t.printer_model, t.faulty_part && t.faulty_part !== 'Printer' ? t.faulty_part : null].filter(Boolean).join(' · '),
       serial: t.printer_sn || '', customer: t.customer_company || '', docket: t.status === 'DISPATCHED_TO_CUSTOMER' || step === 4 ? t.dispatch_docket || '' : '',

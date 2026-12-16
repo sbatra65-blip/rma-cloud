@@ -934,6 +934,15 @@ async function handle(request, env, ctx) {
   if (path === '/api/settings/zoho' && method === 'POST') return respond(await ccall(env, user, 'zohoSaveConfig', await body(request)));
   if (path === '/api/settings/zoho' && method === 'DELETE') return respond(await ccall(env, user, 'zohoDisconnect'));
   if (path === '/api/settings/zoho/connect' && method === 'POST') return respond(await ccall(env, user, 'zohoConnect', await body(request)));
+  // OEM case emails → RMA updates
+  if (path === '/api/settings/oem-mail' && method === 'GET') return respond(await ccall(env, user, 'oemMailSettings'));
+  if (path === '/api/settings/oem-mail' && method === 'PUT') return respond(await ccall(env, user, 'oemMailSave', await body(request)));
+  if (path === '/api/oem-mail/log' && method === 'GET') return respond(await ccall(env, user, 'oemMailLog', {}));
+  if (path === '/api/oem-mail/check' && method === 'POST') {
+    const r = await ccall(env, user, 'oemMailCheckNow', {});
+    ctx.waitUntil(flushCustomerNotices(env, user, url));
+    return respond(r);
+  }
   // Voice / text commands
   if (path === '/api/assist/status' && method === 'GET') return respond(await ccall(env, user, 'assistStatus'));
   if (path === '/api/assist' && method === 'POST') {
@@ -1153,6 +1162,7 @@ async function sendBackup(env, user, appUrl, to, how) {
 }
 
 const DAILY_CRON = '30 3 * * *';
+const MAIL_CRON = '30 4-12 * * 1-6'; // every hour 10 am – 6 pm IST, Monday to Saturday
 
 async function runBackups(env, appUrl) {
   const companies = await dcall(env, 'reminderRecipients', {});
@@ -1630,6 +1640,19 @@ const cpItems = (list = []) => list.map((i) => ({ ...i, ticket_no: i.invoice, se
 // - staff: the "needs a next step" list every N days, plus RMAs stuck in one step for N days
 // - OEMs: one chaser per OEM listing its RMAs with no OEM RMA number / part not back after N days
 // Something is marked as sent only after its email went out, so a failed email is tried again the next day.
+// Hourly (10 am – 6 pm IST, Mon–Sat): read OEM case emails and update RMAs, for companies that turned it on.
+async function runOemMail(env) {
+  const appUrl = env.APP_URL || (await dcall(env, 'appUrl', {})) || 'https://rma-cloud.workers.dev';
+  const companies = await dcall(env, 'reminderRecipients', {});
+  for (const c of companies) {
+    const sys = { userId: null, name: 'System', role: 'System', companyId: c.companyId, companyName: c.name, ticketPrefix: c.ticketPrefix };
+    try {
+      const r = await ccall(env, sys, 'oemMailRun', {});
+      if (r?.updated) await flushCustomerNotices(env, sys, new URL(appUrl));
+    } catch (e) { console.error('oem mail', c.code, e); }
+  }
+}
+
 async function runReminders(env, appUrl) {
   const appName = env.APP_NAME || 'TrackMyRMA';
   const companies = await dcall(env, 'reminderRecipients', {});
@@ -1709,6 +1732,7 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       // 02:00-05:00 IST: offsite backup runs; 09:00 IST: reminders and emailed backups.
+      if (event.cron === MAIL_CRON) return void (await runOemMail(env));
       if (event.cron && event.cron !== DAILY_CRON) return void (await runOffsite(env, { how: 'scheduled' }));
       const appUrl = env.APP_URL || (await dcall(env, 'appUrl', {})) || 'https://rma-cloud.workers.dev';
       await runReminders(env, appUrl);

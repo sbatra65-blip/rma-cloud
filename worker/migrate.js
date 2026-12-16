@@ -16,7 +16,7 @@ function istMs(s) {
   return Number.isFinite(ms) ? ms : null;
 }
 const dateOnly = (s) => (blank(s) ? null : (String(s).match(/^\d{4}-\d{2}-\d{2}/) || [null])[0]);
-const STATUSES = ['OPEN', 'AWAITING_OEM_RMA', 'OEM_RMA_RECEIVED', 'DISPATCHED_TO_OEM', 'GOODS_RECEIVED_FROM_OEM', 'DISPATCHED_TO_CUSTOMER', 'CLOSED', 'CLOSED_RETURNED'];
+const STATUSES = ['OPEN', 'AWAITING_OEM_RMA', 'OEM_RMA_RECEIVED', 'DISPATCHED_TO_OEM', 'OEM_PART_SHIPPED', 'GOODS_RECEIVED_FROM_OEM', 'DISPATCHED_TO_CUSTOMER', 'CLOSED', 'CLOSED_RETURNED'];
 const MAX_ROWS = 200;
 
 export const migrateMethods = {

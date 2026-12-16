@@ -37,6 +37,29 @@ http.createServer((req, res) => {
     if (id === '9999') return send(401, { code: 57, message: 'You are not authorized to perform this operation (invalid oauth scope)' });
     return send(200, { code: 0, serial_numbers: (serials[id] || []).map((sn, k) => ({ serialnumber_id: `${id}${k}`, serialnumber: sn, status: 'active', is_transacted_out: false })) });
   }
+  // Zoho Mail (read only)
+  if (u.pathname === '/api/accounts') return send(200, { status: { code: 200 }, data: [{ accountId: '777', primaryEmailAddress: 'owner@demo.example' }] });
+  if (u.pathname === '/api/accounts/777/folders') return send(200, { status: { code: 200 }, data: [{ folderId: '11', folderName: 'Inbox' }, { folderId: '22', folderName: 'RMA Emails' }, { folderId: '33', folderName: 'Sent' }] });
+  if (u.pathname === '/api/accounts/777/messages/view') {
+    const now = Date.now();
+    const f = u.searchParams.get('folderId');
+    const list = f === '22' ? [
+      { messageId: '9001', subject: 'T6304_T6EV3422333130_Printhead - Case #: 00774634', fromAddress: 'email@00dd500000c816tear.sfcustomeremail.com', receivedTime: String(now - 3600e3) },
+      { messageId: '9002', subject: 'DA310_DA326110054_HEAD - Case #: 00770681', fromAddress: 'email@00dd500000c816tear.sfcustomeremail.com', receivedTime: String(now - 1800e3) },
+      { messageId: '9003', subject: 'Fwd: 00774634: T6304_T6EV3422333130_Printhead - Case #: 00774634', fromAddress: 'jagdish@demo.example', receivedTime: String(now - 600e3) },
+    ] : f === '11' ? [{ messageId: '9100', subject: 'Price list update', fromAddress: 'news@vendor.example', receivedTime: String(now - 500e3) }] : [];
+    return send(200, { status: { code: 200 }, data: list });
+  }
+  { const mm = u.pathname.match(/^\/api\/accounts\/777\/folders\/\d+\/messages\/(\d+)\/content$/);
+    if (mm) {
+      const body = {
+        9001: '<div>Dear Sir,<br><br>FYI<br><br>We will arrange by R-Logic.<br><br>Thank you.<br>P220358-001 TPH 1 *00774634 INFINITE SOUTIONS<br><br>- Original Message -<br>From: Jagdish Kumar [jagdish@demo.example]<br>Kindly arrange the head</div>',
+        9002: '<div>Dear Sir,<br>We dispatched on 10th DEC via FedEx.<br>The AWB# is below.<br>Thanks.<br>8601 6505 3733<br>- Original Message -<br>From: APAC RMA [tsc_rma@tscprinters.com]</div>',
+        9003: '<div>FYI<br>---------- Forwarded message ---------<br>Regarding case number: 00774634, it has been closed.</div>',
+        9100: '<p>New prices</p>',
+      }[mm[1]];
+      return send(200, { status: { code: 200 }, data: { messageId: mm[1], content: body || '' } });
+    } }
   if (u.pathname === '/inventory/v1/locations') return send(200, { code: 0, locations: [{ location_id: '501', location_name: 'Main Warehouse', status: 'active' }] });
   if (u.pathname === '/inventory/v1/inventoryadjustments' && req.method === 'POST') {
     let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {

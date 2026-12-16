@@ -23,6 +23,9 @@ async function tokenPost(accounts, form) {
 // Local tests only: point every Zoho call at a stand-in server.
 export function useZohoDev(base) { if (base) DCS.local = [base, base]; }
 const writeScopeHelp = 'The Zoho connection is missing permission to create inventory adjustments. Company settings → Zoho Books: generate a NEW grant code with the scope shown there (it now includes ZohoInventory.inventoryadjustments.CREATE) and click Connect again.';
+const mailScopeHelp = 'The Zoho connection cannot read email yet. Company settings → Zoho Books: generate a NEW grant code with the scope shown there (it now includes ZohoMail.accounts.READ, ZohoMail.folders.READ and ZohoMail.messages.READ) and click Connect again.';
+const htmlToTextZ = (h) => String(h || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' ')
+  .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
 const scopeHelp = 'The Zoho connection is missing permission to read items and serial numbers. Company settings → Zoho Books: generate a NEW grant code with the scope shown there (it now includes ZohoBooks.items.READ and ZohoInventory.items.READ) and click Connect again.';
 
 export class Zoho {
@@ -127,6 +130,46 @@ export class Zoho {
       throw zerr(502, `Zoho said: ${data.message || `HTTP ${res.status}`}${data.code ? ` (code ${data.code})` : ''}`);
     }
     return data;
+  }
+
+  // ---------- Zoho Mail (read only): OEM case emails in the connected person's mailbox ----------
+  mailBase() { return this.accounts.replace('://accounts.zohocloud.', '://mail.zohocloud.').replace('://accounts.', '://mail.'); }
+  async mailGet(path, query = {}, retried = false) {
+    const url = new URL(`${this.mailBase()}/api/${path}`);
+    for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
+    const res = await fetch(url, { headers: { Authorization: `Zoho-oauthtoken ${await this.token(retried)}`, Accept: 'application/json' } });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 && !retried && !/scope/i.test(JSON.stringify(data))) { this.cache.set(null); return this.mailGet(path, query, true); }
+    if (!res.ok || (data.status && data.status.code && data.status.code >= 400)) {
+      const why = JSON.stringify(data).slice(0, 200);
+      if (res.status === 401 || res.status === 403 || /scope|INVALID_OAUTHTOKEN|not authori[sz]ed/i.test(why)) throw zerr(403, mailScopeHelp);
+      throw zerr(502, `Zoho Mail said: ${data?.data?.errorCode || data?.status?.description || `HTTP ${res.status}`}`);
+    }
+    return data;
+  }
+  // Emails newer than sinceMs in the named folder and the Inbox: [{ id, subject, from, receivedAt, text }].
+  async mailRecent({ folderName = 'RMA Emails', sinceMs = 0, max = 60 } = {}) {
+    const acc = await this.mailGet('accounts');
+    const aid = str((acc.data || [])[0]?.accountId);
+    if (!aid) throw zerr(422, 'No Zoho Mail account found for the connected Zoho user.');
+    const folders = (await this.mailGet(`accounts/${aid}/folders`)).data || [];
+    const want = [folderName, 'Inbox'].filter(Boolean).map((n) => n.toLowerCase());
+    const pick = folders.filter((f) => want.includes(String(f.folderName || '').toLowerCase()));
+    if (folderName && !pick.some((f) => String(f.folderName).toLowerCase() === folderName.toLowerCase())) throw zerr(422, `Folder "${folderName}" was not found in the connected mailbox.`);
+    const seen = new Set(); const out = [];
+    for (const f of pick) {
+      const list = (await this.mailGet(`accounts/${aid}/messages/view`, { folderId: f.folderId, limit: max, start: 1 })).data || [];
+      for (const m of list) {
+        const at = Number(m.receivedTime) || 0;
+        const id = str(m.messageId);
+        if (!id || at < sinceMs || seen.has(id)) continue;
+        seen.add(id);
+        let text = '';
+        try { text = htmlToTextZ((await this.mailGet(`accounts/${aid}/folders/${f.folderId}/messages/${id}/content`)).data?.content || ''); } catch { text = m.summary || ''; }
+        out.push({ id, subject: m.subject || '', from: m.fromAddress || m.sender || '', receivedAt: at, text });
+      }
+    }
+    return out;
   }
 
   // Warehouses / locations of the organisation.

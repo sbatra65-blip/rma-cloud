@@ -1182,6 +1182,52 @@ console.log('Conversions with Zoho items and serials');
   } finally { zmock.kill(); }
 }
 
+// ---- OEM case emails → RMA updates (Zoho Mail + IMAP stand-ins) ----
+console.log('OEM case emails');
+{
+  const { spawn } = await import('node:child_process');
+  const zm = spawn('node', ['scripts/zoho-mock.mjs', '8798'], { stdio: 'ignore' });
+  const im = spawn('node', ['scripts/imap-mock.mjs', '2143'], { stdio: 'ignore' });
+  await new Promise((x) => setTimeout(x, 700));
+  try {
+    r = await owner('POST', '/api/rma', { ticket: { ...base, printer_model: 'T6304e', printer_sn: 'T6EV3422333130', faulty_part: 'Head', faulty_part_sn: 'TPH-MAIL-1' } });
+    const m1 = r.data.ticket;
+    r = await owner('POST', '/api/rma', { ticket: { ...base, printer_model: 'DA310', printer_sn: 'DA326110054', faulty_part: 'Head', faulty_part_sn: 'TPH-MAIL-2' } });
+    const m2 = r.data.ticket;
+    ok(m1?.id && m2?.id, 'two RMAs waiting for TSC case emails', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('GET', '/api/settings/oem-mail');
+    ok(r.status === 200 && r.data.on === false && r.data.daysIndia === 6, 'OEM emails off by default, 6 days from India', JSON.stringify(r.data).slice(0, 300));
+    const tsc = (r.data.oems || []).find((o) => /TSC/i.test(o.code));
+    ok(!!tsc, 'TSC listed for its service provider', JSON.stringify(r.data.oems));
+    r = await owner('PUT', '/api/settings/oem-mail', { on: true, zohoOn: true, zohoFolder: 'RMA Emails', imapOn: true, imap: { host: 'imappro.zoho.com', user: 'jagdish@demo.example', pass: 'wrong-pass', folder: 'INBOX' },
+      senders: 'sfcustomeremail.com, tscprinters.com', daysIndia: 6, daysAbroad: '', notifyCustomer: true, providers: { [tsc.id]: 'R-Logic' } });
+    ok(r.status === 200 && r.data.on && r.data.imapHasPass && r.data.oems.find((o) => o.id === tsc.id).rma_provider === 'R-Logic', 'settings saved: both mailboxes, TSC sends by R-Logic', JSON.stringify(r.data).slice(0, 300));
+    r = await owner('POST', '/api/oem-mail/check', {});
+    ok(r.status === 200 && r.data.problems.some((p) => /did not accept the login/.test(p)) && r.data.updated >= 1, 'wrong mailbox password reported; Zoho mailbox still read', JSON.stringify(r.data));
+    let t1 = (await owner('GET', `/api/rma/${m1.id}`)).data.ticket;
+    ok(t1.oem_rma_number === '00774634' && t1.status === 'OEM_PART_SHIPPED' && t1.oem_ship_via === 'R-Logic', 'case number → OEM RMA #; "arrange by R-Logic" → part on the way', JSON.stringify(t1).slice(0, 300));
+    let t2 = (await owner('GET', `/api/rma/${m2.id}`)).data.ticket;
+    ok(t2.oem_rma_number === '00770681' && t2.status === 'OEM_PART_SHIPPED' && t2.oem_ship_via === 'FedEx' && t2.oem_awb === '860165053733' && /-12-10$/.test(t2.oem_ship_date || '') && /-12-16$/.test(t2.oem_eta || ''),
+      'FedEx + AWB + dispatch date read; expected = +6 days', JSON.stringify(t2).slice(0, 400));
+    r = await owner('PUT', '/api/settings/oem-mail', { on: true, zohoOn: true, zohoFolder: 'RMA Emails', imapOn: true, imap: { host: 'imappro.zoho.com', user: 'jagdish@demo.example', pass: 'good-app-pass', folder: 'INBOX' },
+      senders: 'sfcustomeremail.com, tscprinters.com', daysIndia: 6, daysAbroad: '', notifyCustomer: true, providers: { [tsc.id]: 'R-Logic' } });
+    r = await owner('POST', '/api/oem-mail/check', {});
+    ok(r.status === 200 && !r.data.problems.length && r.data.read === 2, 'jagdish@ mailbox read over IMAP (only new emails)', JSON.stringify(r.data));
+    r = await owner('GET', '/api/oem-mail/log');
+    const log = r.data.rows;
+    ok(log.some((x) => x.result === 'no match' && x.case_no === '00779999') && log.some((x) => x.result === 'updated' && x.ticket_no === m2.ticket_no) && !log.some((x) => /Price list/.test(x.subject)),
+      'email log: updates, unmatched case, unrelated email ignored', JSON.stringify(log.map((x) => [x.subject, x.result, x.detail])));
+    r = await owner('POST', '/api/oem-mail/check', {});
+    ok(r.data.read === 0, 'emails are read only once');
+    r = await owner('POST', `/api/rma/${m2.id}/action`, { action: 'goods_received', data: { received_part_sn: 'TPH-NEW-2' } });
+    ok(r.status === 200 && r.data.ticket.status === 'GOODS_RECEIVED_FROM_OEM', 'part on the way → received from OEM as usual', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('POST', `/api/rma/${m1.id}/action`, { action: 'oem_shipped', data: { oem_ship_via: 'R-Logic', oem_awb: 'RL 12345', oem_eta: '2026-12-22' } });
+    ok(r.status === 200 && r.data.ticket.oem_awb === 'RL12345' && r.data.ticket.oem_eta === '2026-12-22', 'shipping details can be added by hand', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('PUT', '/api/settings/oem-mail', { on: false, zohoOn: true, zohoFolder: 'RMA Emails', imapOn: false, imap: { host: 'imappro.zoho.com', user: 'jagdish@demo.example', folder: 'INBOX' }, daysIndia: 6, daysAbroad: '' });
+    ok(r.data.on === false, 'turned off again');
+  } finally { zm.kill(); im.kill(); }
+}
+
 // ---- Voice / text commands (Claude + Sarvam stand-ins) ----
 console.log('Voice and text commands');
 {
