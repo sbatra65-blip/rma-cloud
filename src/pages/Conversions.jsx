@@ -96,7 +96,7 @@ function ConversionSheet({ c }) {
           <tr><th>Item</th><th>Part No.</th><th>Item</th><th>Part No.</th><th>Part Serial No.</th><th>Item</th><th>Part No.</th><th>Item</th><th>Part No.</th><th>Part Serial No.</th></tr>
         </thead>
         <tbody>{rows.map((r) => (
-          <tr key={r.n}><td>{r.n}</td><td className="mono"><Link to={`/devices/${encodeURIComponent(r.sn)}`}>{r.sn}</Link></td>
+          <tr key={r.n} className={`pr-${r.n % 2 ? 'a' : 'b'}`}><td>{r.n}</td><td className="mono"><Link to={`/devices/${encodeURIComponent(r.sn)}`}>{r.sn}</Link></td>
             <td>{r.fromName || '—'}</td><td className="mono">{r.fromSku || '—'}</td>
             <td>{lines(r.out.item)}</td><td>{lines(r.out.pn, true)}</td><td>{lines(r.out.sn, true)}</td>
             <td>{r.toName || '—'}</td><td className="mono">{r.toSku || '—'}</td>
@@ -287,7 +287,7 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
       {printers.map((p, i) => {
         const ck = checks[i];
         return (
-          <section className="panel convprinter" key={p.key}>
+          <section className={`panel convprinter pr-${i % 2 ? 'b' : 'a'}`} key={p.key}>
             <div className="spread">
               <h2>Printer {i + 1}</h2>
               {printers.length > 1 && <button type="button" className="iconbtn" aria-label={`Remove printer ${i + 1}`} title="Remove this printer" onClick={() => setPrinters((ps) => ps.filter((x) => x.key !== p.key))}><Icon name="x" size={18} /></button>}
@@ -437,7 +437,7 @@ export function ConversionDetail({ user, id }) {
       {c.printers.map((p, i) => {
         const ck = data.check?.printers?.[i];
         return (
-          <section className="panel" key={p.id}>
+          <section className={`panel convprinter pr-${i % 2 ? 'b' : 'a'}`} key={p.id}>
             <div className="spread"><h2>Printer {i + 1} · <Link to={`/devices/${encodeURIComponent(p.printer_sn)}`} className="mono">{p.printer_sn}</Link></h2>
               <b>{p.model_from}{p.model_to ? ` → ${p.model_to}` : ''}</b></div>
             <dl className="cfgvals small">
