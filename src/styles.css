@@ -1055,3 +1055,4 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 .cvsummary th.cv-out { color: var(--danger, #b42318); }
 .cvsummary th.cv-in { color: var(--ok, #067647); }
 .cvsummary td > div + div { margin-top: 2px; }
+.zpick-chosen .linkbtn, .zpick-chosen button { white-space: nowrap; flex-shrink: 0; }
