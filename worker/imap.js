@@ -89,7 +89,8 @@ export async function imapFetch(cfg, { sinceMs, fromFilter = [], max = 40, timeo
     return out;
   } catch (e) {
     const m = String(e.message || e);
-    if (/AUTHENTICATIONFAILED|LOGIN|Invalid credentials|authentication/i.test(m)) throw Object.assign(new Error('The mailbox did not accept the login. Check that IMAP is turned on for this mailbox and use an app password.'), { status: 422 });
+    const said = m.replace(/^\s*(NO|BAD)\s*/i, '').slice(0, 160);
+    if (/AUTHENTICATIONFAILED|LOGIN|Invalid credentials|authentication/i.test(m)) throw Object.assign(new Error(`The mailbox did not accept the login (the mail server said: "${said}"). Check the app password, that IMAP is on for this mailbox, and the IMAP server (imappro.zoho.com for your own domain).`), { status: 422 });
     throw Object.assign(new Error(`Could not read the mailbox: ${m}`), { status: 502 });
   } finally { try { socket?.close(); } catch { /* ignore */ } }
 }

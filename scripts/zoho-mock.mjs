@@ -47,6 +47,7 @@ http.createServer((req, res) => {
       { messageId: '9001', subject: 'T6304_T6EV3422333130_Printhead - Case #: 00774634', fromAddress: 'email@00dd500000c816tear.sfcustomeremail.com', receivedTime: String(now - 3600e3) },
       { messageId: '9002', subject: 'DA310_DA326110054_HEAD - Case #: 00770681', fromAddress: 'email@00dd500000c816tear.sfcustomeremail.com', receivedTime: String(now - 1800e3) },
       { messageId: '9003', subject: 'Fwd: 00774634: T6304_T6EV3422333130_Printhead - Case #: 00774634', fromAddress: 'jagdish@demo.example', receivedTime: String(now - 600e3) },
+      { messageId: '9004', subject: 'T6304_T6EV9990001_Printhead - Case #: 00788888', fromAddress: 'email@00dd500000c816tear.sfcustomeremail.com', receivedTime: String(now - 300e3) },
     ] : f === '11' ? [{ messageId: '9100', subject: 'Price list update', fromAddress: 'news@vendor.example', receivedTime: String(now - 500e3) }] : [];
     return send(200, { status: { code: 200 }, data: list });
   }
@@ -55,6 +56,7 @@ http.createServer((req, res) => {
       const body = {
         9001: '<div>Dear Sir,<br><br>FYI<br><br>We will arrange by R-Logic.<br><br>Thank you.<br>P220358-001 TPH 1 *00774634 INFINITE SOUTIONS<br><br>- Original Message -<br>From: Jagdish Kumar [jagdish@demo.example]<br>Kindly arrange the head</div>',
         9002: '<div>Dear Sir,<br>We dispatched on 10th DEC via FedEx.<br>The AWB# is below.<br>Thanks.<br>8601 6505 3733<br>- Original Message -<br>From: APAC RMA [tsc_rma@tscprinters.com]</div>',
+        9004: '<div>Dear Sir,<br>We will arrange by R-Logic.<br>Thanks.</div>',
         9003: '<div>FYI<br>---------- Forwarded message ---------<br>Regarding case number: 00774634, it has been closed.</div>',
         9100: '<p>New prices</p>',
       }[mm[1]];

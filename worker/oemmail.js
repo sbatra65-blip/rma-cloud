@@ -28,6 +28,8 @@ export function migrateOemMail(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS oem_mail_log (key TEXT PRIMARY KEY, at INTEGER NOT NULL, source TEXT, received_at INTEGER, subject TEXT,
     case_no TEXT, serial TEXT, ticket_id INTEGER, ticket_no TEXT, result TEXT, detail TEXT)`);
   sql.exec('CREATE INDEX IF NOT EXISTS oem_mail_log_at ON oem_mail_log(at)');
+  const lc = sql.exec('PRAGMA table_info(oem_mail_log)').toArray().map((c) => c.name);
+  for (const c of ['candidates', 'parsed']) if (!lc.includes(c)) sql.exec(`ALTER TABLE oem_mail_log ADD COLUMN ${c} TEXT`);
 }
 
 // ---------- Reading the words ----------
@@ -135,7 +137,15 @@ export const oemMailMethods = {
   },
   oemMailLog(user, { limit = 100 } = {}) {
     migrateOemMail(this.sql);
-    return { rows: this.all('SELECT * FROM oem_mail_log ORDER BY at DESC LIMIT ?', Math.min(500, Number(limit) || 100)) };
+    const rows = this.all('SELECT key, at, source, received_at, subject, case_no, serial, ticket_id, ticket_no, result, detail, candidates FROM oem_mail_log ORDER BY at DESC LIMIT ?', Math.min(500, Number(limit) || 100));
+    // RMAs a person can choose from, for emails that could not be placed.
+    for (const r of rows) {
+      let ids = []; try { ids = JSON.parse(r.candidates || '[]'); } catch { ids = []; }
+      if (r.result === 'check' && r.serial && !ids.length) ids = this.all("SELECT id FROM tickets WHERE printer_sn_norm = ? AND status NOT IN ('CLOSED','CLOSED_RETURNED','DISPATCHED_TO_CUSTOMER')", r.serial).map((x) => x.id);
+      r.choices = r.result === 'check' ? ids.map((id) => this.one('SELECT id, ticket_no, faulty_part, status, oem_rma_number, created_at FROM tickets WHERE id = ?', id)).filter(Boolean) : [];
+      delete r.candidates;
+    }
+    return { rows };
   },
 
   // Collects emails from the Zoho folder and the IMAP mailbox (newer than the last run, with a day of overlap).
@@ -170,12 +180,15 @@ export const oemMailMethods = {
     return { mails, problems };
   },
 
-  // Applies one email. Returns { result, detail, ticket }.
+  // Applies one email. Returns { result, detail, ticket, candidates?, parsed }.
   oemMailApply(mail) {
     const sub = parseSubject(mail.subject);
     if (!sub?.caseNo) return { result: 'skipped', detail: 'No case number in the subject' };
     const providers = this.all("SELECT rma_provider FROM oems WHERE rma_provider IS NOT NULL AND rma_provider != ''").map((o) => o.rma_provider);
     const body = readBody(mail.text, mail.subject, mail.receivedAt, providers);
+    // What was read, kept in the log so a person can apply it to the right RMA later (no email text is kept).
+    const parsed = { caseNo: sub.caseNo, serial: sub.serial || null, part: sub.part || null, kind: body.kind || null, via: body.via || null, awb: body.awb || null,
+      shipDate: body.shipDate || null, from: body.from, notes: body.notes, receivedAt: mail.receivedAt || null, subject: String(mail.subject).slice(0, 200) };
     const open = "status NOT IN ('CLOSED','CLOSED_RETURNED','DISPATCHED_TO_CUSTOMER')";
     let t = this.one(`SELECT * FROM tickets WHERE oem_rma_number = ? COLLATE NOCASE AND ${open} ORDER BY created_at DESC LIMIT 1`, sub.caseNo);
     if (!t && sub.serial) {
@@ -183,47 +196,82 @@ export const oemMailMethods = {
       const isHead = (p) => /head|tph/i.test(String(p || ''));
       const free = cands.filter((c) => !c.oem_rma_number);
       const byPart = free.filter((c) => (isHead(sub.part) ? isHead(c.faulty_part) : String(c.faulty_part || '').toLowerCase().includes(String(sub.part || '').toLowerCase().slice(0, 5))));
-      t = byPart[0] || (free.length === 1 ? free[0] : null);
+      t = byPart.length === 1 ? byPart[0] : (!byPart.length && free.length === 1 ? free[0] : null);
       if (!t && cands.length) {
         const other = cands.find((c) => c.oem_rma_number && c.oem_rma_number !== sub.caseNo);
-        if (other && cands.length === 1) return { result: 'check', detail: `${other.ticket_no} already has OEM RMA ${other.oem_rma_number}; the email says case ${sub.caseNo}. Not changed.`, ticket: other };
-        if (cands.length > 1) return { result: 'check', detail: `Several open RMAs for ${sub.serial}; could not tell which one. Not changed.` };
+        if (other && cands.length === 1) return { result: 'check', detail: `${other.ticket_no} already has OEM RMA ${other.oem_rma_number}; the email says case ${sub.caseNo}. Not changed.`, ticket: other, parsed };
+        const pool = (byPart.length > 1 ? byPart : free.length ? free : cands);
+        return { result: 'check', detail: `${pool.length} open RMAs for ${sub.serial}: choose the one for case ${sub.caseNo}. Not changed yet.`, candidates: pool.map((c) => c.id), parsed };
       }
     }
-    if (!t) return { result: 'no match', detail: `No open RMA for ${sub.serial || `case ${sub.caseNo}`}` };
+    if (!t) return { result: 'no match', detail: `No open RMA for ${sub.serial || `case ${sub.caseNo}`}`, parsed };
+    return { ...this.oemMailApplyTo(t, parsed), parsed };
+  },
+
+  // Puts what an email said onto one RMA (case number, shipping, notes).
+  oemMailApplyTo(t, p, who = SYSTEM_USER) {
     const done = [];
     if (!t.oem_rma_number) {
       if (this.nextActions(t).includes('oem_rma')) {
-        this.ticketAction(SYSTEM_USER, { id: t.id, action: 'oem_rma', data: { oem_rma_number: sub.caseNo, allowSame: true } });
+        this.ticketAction(who, { id: t.id, action: 'oem_rma', data: { oem_rma_number: p.caseNo, allowSame: true } });
       } else {
         this.sql.exec('UPDATE tickets SET oem_rma_number = ?, oem_rma_assign_date = COALESCE(oem_rma_assign_date, ?), updated_at = ?, updated_by = ? WHERE id = ?',
-          sub.caseNo, new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10), Date.now(), SYSTEM_USER.name, t.id);
-        this.event(t.id, SYSTEM_USER, 'OEM RMA # from email', sub.caseNo);
+          p.caseNo, new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10), Date.now(), who.name, t.id);
+        this.event(t.id, who, 'OEM RMA # from email', p.caseNo);
       }
-      done.push(`OEM RMA ${sub.caseNo}`);
+      done.push(`OEM RMA ${p.caseNo}`);
       t = this.one('SELECT * FROM tickets WHERE id = ?', t.id);
+    } else if (t.oem_rma_number !== p.caseNo) {
+      return { result: 'check', detail: `${t.ticket_no} already has OEM RMA ${t.oem_rma_number}; the email says case ${p.caseNo}. Not changed.`, ticket: t };
     }
-    if (body.kind && t.status !== 'GOODS_RECEIVED_FROM_OEM') {
+    if (p.kind && t.status !== 'GOODS_RECEIVED_FROM_OEM') {
       // Expected arrival: ship date (or the email date) + days for India / abroad from Company settings.
       const cfg = this.oemMailCfg();
-      const days = body.from === 'Abroad' ? cfg.daysAbroad : cfg.daysIndia;
-      const base = body.shipDate || (body.kind === 'dispatched' && mail.receivedAt ? new Date(mail.receivedAt + 5.5 * 3600e3).toISOString().slice(0, 10) : null);
+      const days = p.from === 'Abroad' ? cfg.daysAbroad : cfg.daysIndia;
+      const base = p.shipDate || (p.kind === 'dispatched' && p.receivedAt ? new Date(p.receivedAt + 5.5 * 3600e3).toISOString().slice(0, 10) : null);
       const eta = base && days !== null && days !== undefined ? new Date(Date.parse(`${base}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10) : null;
-      const data = { oem_ship_via: body.via || '', oem_awb: body.awb || '', oem_ship_date: body.shipDate || '', oem_ship_from: body.from, oem_eta: eta || '',
-        oem_ship_note: body.kind === 'provider' ? `OEM will send by ${body.via}` : '' };
-      const changed = body.kind !== (t.status === 'OEM_PART_SHIPPED' ? (t.oem_awb ? 'dispatched' : 'provider') : '')
-        || (body.awb && body.awb !== t.oem_awb);
+      const data = { oem_ship_via: p.via || '', oem_awb: p.awb || '', oem_ship_date: p.shipDate || '', oem_ship_from: p.from, oem_eta: eta || '',
+        oem_ship_note: p.kind === 'provider' ? `OEM will send by ${p.via}` : '' };
+      const changed = p.kind !== (t.status === 'OEM_PART_SHIPPED' ? (t.oem_awb ? 'dispatched' : 'provider') : '') || (p.awb && p.awb !== t.oem_awb);
       if (changed && this.nextActions(t).includes('oem_shipped')) {
-        this.ticketAction(SYSTEM_USER, { id: t.id, action: 'oem_shipped', data });
-        done.push(body.kind === 'provider' ? `part on the way, sent by ${body.via}` : `part on the way: ${[body.via, body.awb && `AWB ${body.awb}`, body.shipDate, eta && `expected ${eta}`].filter(Boolean).join(' · ')}`);
+        this.ticketAction(who, { id: t.id, action: 'oem_shipped', data });
+        done.push(p.kind === 'provider' ? `part on the way, sent by ${p.via}` : `part on the way: ${[p.via, p.awb && `AWB ${p.awb}`, p.shipDate, eta && `expected ${eta}`].filter(Boolean).join(' · ')}`);
       } else if (changed) {
         done.push(`shipping info not applied (RMA is "${t.status}")`);
       }
     }
-    for (const n of body.notes) { this.event(t.id, SYSTEM_USER, 'Note from OEM email', n); done.push(n); }
+    for (const n of p.notes || []) { this.event(t.id, who, 'Note from OEM email', n); done.push(n); }
     if (!done.length) return { result: 'no change', detail: 'Already up to date', ticket: t };
-    this.event(t.id, SYSTEM_USER, 'Read from OEM email', mail.subject.slice(0, 200));
+    this.event(t.id, who, 'Read from OEM email', String(p.subject || '').slice(0, 200));
     return { result: 'updated', detail: done.join('; '), ticket: t };
+  },
+
+  // A person picks the RMA for an email TrackMyRMA could not place, and applies it.
+  oemMailAssign(user, { key, ticketId }) {
+    migrateOemMail(this.sql);
+    const row = this.one('SELECT * FROM oem_mail_log WHERE key = ?', String(key || ''));
+    if (!row) throw err(404, 'That email is not in the log.');
+    if (row.result === 'updated') throw err(409, 'This email was already applied.');
+    let p; try { p = JSON.parse(row.parsed || 'null'); } catch { p = null; }
+    if (!p && row.case_no) p = { caseNo: row.case_no, serial: row.serial, subject: row.subject, notes: [] };
+    if (!p?.caseNo) throw err(422, 'This email has no case number to apply.');
+    const t = this.one('SELECT * FROM tickets WHERE id = ?', Number(ticketId) || 0);
+    if (!t) throw err(404, 'Choose an RMA.');
+    if (['CLOSED', 'CLOSED_RETURNED', 'DISPATCHED_TO_CUSTOMER'].includes(t.status)) throw err(422, `${t.ticket_no} is already finished.`);
+    if (p.serial && t.printer_sn_norm !== p.serial) throw err(422, `${t.ticket_no} is for printer ${t.printer_sn}, not ${p.serial}.`);
+    const r = this.oemMailApplyTo(t, p, { name: user.name, email: user.email, role: user.role });
+    this.sql.exec('UPDATE oem_mail_log SET result = ?, detail = ?, ticket_id = ?, ticket_no = ? WHERE key = ?',
+      r.result, `${r.detail} (RMA chosen by ${user.name})`.slice(0, 500), t.id, t.ticket_no, row.key);
+    // Other emails of the same case waiting for a choice go to the same RMA.
+    const same = this.all("SELECT * FROM oem_mail_log WHERE case_no = ? AND result = 'check' AND key != ?", p.caseNo, row.key);
+    for (const o of same) {
+      let q; try { q = JSON.parse(o.parsed || 'null'); } catch { q = null; }
+      if (!q) continue;
+      const r2 = this.oemMailApplyTo(this.one('SELECT * FROM tickets WHERE id = ?', t.id), q, { name: user.name, email: user.email, role: user.role });
+      this.sql.exec('UPDATE oem_mail_log SET result = ?, detail = ?, ticket_id = ?, ticket_no = ? WHERE key = ?', r2.result, `${r2.detail} (same case, RMA chosen by ${user.name})`.slice(0, 500), t.id, t.ticket_no, o.key);
+    }
+    this.audit(user, 'oem_mail_assign', 'ticket', t.id, { case: p.caseNo, ticket_no: t.ticket_no });
+    return this.oemMailLog(user, {});
   },
 
   // Hourly run (and "Check now"). force=true ignores the time window.
@@ -239,15 +287,16 @@ export const oemMailMethods = {
     const { mails, problems } = await this.oemMailCollect(cfg, since);
     const counts = { read: 0, updated: 0, check: 0, skipped: 0 };
     for (const m of mails.sort((a, b) => (a.receivedAt || 0) - (b.receivedAt || 0))) {
-      if (this.one('SELECT 1 AS x FROM oem_mail_log WHERE key = ?', m.key)) continue;
+      // Read once — except emails logged as "check" before the details were kept, which are read again so a person can choose the RMA.
+      if (this.one("SELECT 1 AS x FROM oem_mail_log WHERE key = ? AND NOT (result = 'check' AND parsed IS NULL)", m.key)) continue;
       counts.read++;
       let r;
       try { r = this.oemMailApply(m); } catch (e) { r = { result: 'error', detail: e.message }; }
       if (r.result === 'updated') counts.updated++; else if (r.result === 'check' || r.result === 'no match' || r.result === 'error') counts.check++; else counts.skipped++;
       const sub = parseSubject(m.subject) || {};
-      this.sql.exec(`INSERT OR IGNORE INTO oem_mail_log (key, at, source, received_at, subject, case_no, serial, ticket_id, ticket_no, result, detail)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, m.key, Date.now(), m.source, m.receivedAt || null, String(m.subject).slice(0, 300), sub.caseNo || null, sub.serial || null,
-      r.ticket?.id || null, r.ticket?.ticket_no || null, r.result, String(r.detail || '').slice(0, 500));
+      this.sql.exec(`INSERT OR REPLACE INTO oem_mail_log (key, at, source, received_at, subject, case_no, serial, ticket_id, ticket_no, result, detail, candidates, parsed)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, m.key, Date.now(), m.source, m.receivedAt || null, String(m.subject).slice(0, 300), sub.caseNo || null, sub.serial || null,
+      r.ticket?.id || null, r.ticket?.ticket_no || null, r.result, String(r.detail || '').slice(0, 500), r.candidates ? JSON.stringify(r.candidates) : null, r.parsed ? JSON.stringify(r.parsed) : null);
     }
     const last = { at: Date.now(), ...counts, problems, by: user?.name || 'schedule' };
     this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('oemmail:last', ?)", JSON.stringify(last));

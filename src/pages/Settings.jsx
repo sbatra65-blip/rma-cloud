@@ -308,6 +308,7 @@ function OemMailPanel() {
   const [pass, setPass] = useState('');
   const [log, setLog] = useState(null);
   const [busy, setBusy] = useState('');
+  const [pick, setPick] = useState({});
   const load = () => get('/api/settings/oem-mail').then((x) => setC({ ...x, providers: Object.fromEntries((x.oems || []).map((o) => [o.id, o.rma_provider || ''])) })).catch(() => {});
   useEffect(() => { load(); }, []);
   if (!c) return null;
@@ -326,6 +327,12 @@ function OemMailPanel() {
     catch (e) { toast(e.message, true); } finally { setBusy(''); }
   }
   async function showLog() { try { setLog((await get('/api/oem-mail/log')).rows); } catch (e) { toast(e.message, true); } }
+  async function assign(key) {
+    if (!pick[key]) { toast('Choose the RMA first', true); return; }
+    setBusy(`a${key}`);
+    try { const r = await post('/api/oem-mail/assign', { key, ticketId: pick[key] }); setLog(r.rows); toast('Applied to the chosen RMA'); }
+    catch (e) { toast(e.message, true); } finally { setBusy(''); }
+  }
   const L = c.last;
   return (
     <section className="panel">
@@ -364,7 +371,14 @@ function OemMailPanel() {
         <tbody>{log.length ? log.map((r) => <tr key={r.key}><td className="small">{new Date(r.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
           <td className="small">{r.subject}</td><td className="small">{r.source}</td>
           <td>{r.ticket_id ? <a href={`/rma/${r.ticket_id}`} className="mono">{r.ticket_no}</a> : '—'}</td>
-          <td className={`small ${r.result === 'updated' ? 'ok-text' : ['check', 'no match', 'error'].includes(r.result) ? 'warn-text' : 'muted'}`}><b>{r.result}</b> {r.detail}</td></tr>)
+          <td className={`small ${r.result === 'updated' ? 'ok-text' : ['check', 'no match', 'error'].includes(r.result) ? 'warn-text' : 'muted'}`}><b>{r.result}</b> {r.detail}
+            {r.choices?.length > 0 && <div className="row" style={{ marginTop: 6, gap: 6 }}>
+              <select aria-label="Choose the RMA for this email" value={pick[r.key] || ''} onChange={(e) => setPick({ ...pick, [r.key]: e.target.value })} style={{ maxWidth: 360 }}>
+                <option value="">Choose RMA…</option>
+                {r.choices.map((c) => <option key={c.id} value={c.id}>{c.ticket_no} · {c.faulty_part || 'part'} · {new Date(c.created_at).toLocaleDateString('en-IN')}{c.oem_rma_number ? ` · OEM RMA ${c.oem_rma_number}` : ''}</option>)}
+              </select>
+              <button type="button" className="btn primary small" disabled={busy === `a${r.key}`} onClick={() => assign(r.key)}>{busy === `a${r.key}` ? 'Applying…' : 'Apply'}</button>
+            </div>}</td></tr>)
           : <tr><td colSpan={5} className="muted">No emails read yet.</td></tr>}</tbody></table></div>}
     </section>
   );

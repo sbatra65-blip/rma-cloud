@@ -938,6 +938,12 @@ async function handle(request, env, ctx) {
   if (path === '/api/settings/oem-mail' && method === 'GET') return respond(await ccall(env, user, 'oemMailSettings'));
   if (path === '/api/settings/oem-mail' && method === 'PUT') return respond(await ccall(env, user, 'oemMailSave', await body(request)));
   if (path === '/api/oem-mail/log' && method === 'GET') return respond(await ccall(env, user, 'oemMailLog', {}));
+  if (path === '/api/oem-mail/assign' && method === 'POST') {
+    const b = await body(request);
+    const r = await ccall(env, user, 'oemMailAssign', { key: b.key, ticketId: b.ticketId });
+    ctx.waitUntil(flushCustomerNotices(env, user, url));
+    return respond(r);
+  }
   if (path === '/api/oem-mail/check' && method === 'POST') {
     const r = await ccall(env, user, 'oemMailCheckNow', {});
     ctx.waitUntil(flushCustomerNotices(env, user, url));
