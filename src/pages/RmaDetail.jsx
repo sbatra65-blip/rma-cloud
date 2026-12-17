@@ -299,6 +299,8 @@ export default function RmaDetail({ user, boot, id, onChange }) {
             <dt>OEM email sent</dt><dd>{t.oem_email_sent_at ? `${fmtMs(t.oem_email_sent_at, true)} by ${t.oem_email_sent_by}` : '—'}</dd>
             <dt>Dispatched to OEM</dt><dd>{fmtDate(t.oem_dispatch_date)}</dd>
             <dt>Batch</dt><dd>{t.batch_code ? <Link to={`/batches/${t.batch_code}`}>{t.batch_code}</Link> : '—'}</dd>
+            {t.cover_type === 'standard' && <><dt>Cover</dt><dd>Standard warranty till {fmtDate(t.warranty_end)} · invoice <span className="mono">{t.warranty_invoice_no}</span> ({fmtDate(t.warranty_invoice_date)}){Number(t.physical_damage) === 1 ? ' · physical damage' : ''}</dd></>}
+            {t.cover_type === 'care_pack' && <><dt>Cover</dt><dd>Care pack</dd></>}
             <dt>Part sent by OEM</dt><dd>{t.oem_ship_via || t.oem_awb ? <>{[t.oem_ship_via, t.oem_ship_from === 'Abroad' ? 'from abroad' : null].filter(Boolean).join(' · ')}{t.oem_awb && <> · AWB <span className="mono">{t.oem_awb}</span>{trackUrl(t.oem_ship_via, t.oem_awb) && <> · <a href={trackUrl(t.oem_ship_via, t.oem_awb)} target="_blank" rel="noopener noreferrer">Track</a></>}</>}{t.oem_ship_date ? ` · sent ${fmtDate(t.oem_ship_date)}` : ''}</> : '—'}</dd>
             <dt>Expected arrival</dt><dd>{t.oem_eta ? fmtDate(t.oem_eta) : '—'}</dd>
             {t.oem_ship_note && <><dt>OEM note</dt><dd>{t.oem_ship_note}</dd></>}

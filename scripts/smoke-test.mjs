@@ -1253,6 +1253,67 @@ console.log('OEM case emails');
   } finally { zm.kill(); im.kill(); }
 }
 
+// ---- Standard warranty from Zoho sales invoices + Zoho customers ----
+console.log('Standard warranty');
+{
+  const { spawn } = await import('node:child_process');
+  const zm = spawn('node', ['scripts/zoho-mock.mjs', '8798'], { stdio: 'ignore' });
+  await new Promise((x) => setTimeout(x, 700));
+  try {
+    const mk = (sn, part, extra = {}) => owner('POST', '/api/rma', { ticket: { ...base, printer_sn: sn, faulty_part: part, faulty_part_sn: `P-${sn}-${part.slice(0, 3)}`, ...extra } });
+    r = await owner('GET', '/api/settings/warranty');
+    ok(r.status === 200 && r.data.on === false && r.data.rules.printerMonths === 12 && r.data.rules.headKm === 25, 'standard warranty off by default; 12 months, head 25 km', JSON.stringify(r.data));
+    r = await mk('WARROLD01', 'Main board');
+    ok(r.status === 200, 'while off, RMAs are raised as before', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('PUT', '/api/settings/warranty', { on: true, rules: { printerMonths: 12, bluebirdMonths: 12, headMonths: 12, headKm: 25, platenKm: 25, adaptorMonths: 3 } });
+    ok(r.data.on === true, 'turned on');
+    r = await owner('GET', '/api/settings');
+    ok(r.data.warranty_on === true, 'RMA form knows the warranty check is on');
+    r = await owner('POST', '/api/warranty/sync', {});
+    ok(r.status === 200 && r.data.invoices === 2 && r.data.serials === 3 && r.data.finished, 'sales invoices of the last 13 months read from Zoho: serials on invoice lines', JSON.stringify(r.data));
+    r = await owner('POST', '/api/warranty/sync', {});
+    ok(r.data.invoices === 0, 'invoices are read once');
+    r = await owner('GET', '/api/warranty/check?sn=WARR0001&part=Head&tph=12000');
+    ok(r.data.found && r.data.cover.ok && r.data.sale.invoice_no === 'IS-GST-2627-0101' && r.data.sale.customer_name === 'Sharma Printer Care', 'head at 12 km within a year: covered', JSON.stringify(r.data));
+    r = await owner('GET', '/api/warranty/check?sn=WARR0001&part=Head&tph=30000');
+    ok(r.data.found && !r.data.cover.ok && /30\.0 km/.test(r.data.cover.reasons.join(' ')), 'head over 25 km: not covered');
+    r = await owner('GET', '/api/warranty/check?sn=WARR0001&part=Head');
+    ok(!r.data.cover.ok && /TPH mileage/.test(r.data.cover.reasons.join(' ')), 'head needs the TPH mileage');
+    r = await mk('WARR0002', 'Main board');
+    ok(r.status === 200 && r.data.ticket.cover_type === 'standard' && r.data.ticket.warranty_invoice_no === 'IS-GST-2627-0101' && r.data.ticket.warranty_end, 'RMA under standard warranty records invoice and end date', JSON.stringify(r.data).slice(0, 300));
+    r = await mk('WARROLD01', 'Cutter');
+    ok(r.status === 409, 'sold 500 days ago (older than the first read): blocked until the invoice is checked', JSON.stringify(r.data));
+    r = await owner('GET', '/api/warranty/check?sn=WARROLD01&part=Cutter&invoice=IS-GST-2526-0900');
+    ok(r.data.found && !r.data.cover.ok && /ended on/.test(r.data.cover.reasons[0] || ''), 'its invoice shows the warranty ended', JSON.stringify(r.data));
+    r = await mk('WARROLD01', 'Cutter');
+    ok(r.status === 409 && /ended on/.test(r.data.error || ''), 'out of warranty: RMA blocked', JSON.stringify(r.data));
+    r = await mk('BBEF5010001', 'Display', { printer_model: 'EF501', physical_damage: 1 });
+    ok(r.status === 409 && /Breakage/.test(r.data.error || ''), 'BlueBird with breakage: blocked', JSON.stringify(r.data));
+    r = await mk('BBEF5010001', 'Display', { printer_model: 'EF501' });
+    ok(r.status === 200 && r.data.ticket.cover_type === 'standard', 'BlueBird without breakage: covered', JSON.stringify(r.data).slice(0, 200));
+    r = await mk('WARRLATE1', 'Main board');
+    ok(r.status === 409 && /Zoho sales invoices/.test(r.data.error || ''), 'serial not yet in the register: blocked with a hint', JSON.stringify(r.data));
+    r = await owner('GET', '/api/warranty/check?sn=WARRLATE1&part=Main%20board&invoice=IS-GST-2627-0103');
+    ok(r.data.found && r.data.cover.ok, 'invoice number typed: invoice read from Zoho, covered', JSON.stringify(r.data));
+    r = await mk('WARRLATE1', 'Main board');
+    ok(r.status === 200, 'then the RMA can be raised');
+    r = await owner('GET', '/api/warranty/check?sn=WARRLATE1&invoice=IS-GST-2627-0101');
+    ok(r.data.found, 'register remembers it');
+    r = await owner('GET', '/api/warranty/check?sn=NOPE123&invoice=IS-GST-2627-0101');
+    ok(!r.data.found && /does not list serial/.test(r.data.problem || ''), 'invoice without that serial explained');
+    r = await owner('GET', '/api/zoho/customers?q=verma');
+    ok(r.status === 200 && r.data.customers.length === 1 && r.data.customers[0].id === '6002', 'customers searched in Zoho', JSON.stringify(r.data));
+    r = await owner('POST', '/api/zoho/customers/import', { id: '6002' });
+    ok(r.status === 200 && !r.data.existed && r.data.customer.name === 'Verma Retail Pvt Ltd' && r.data.customer.gstin === '07ABCDE1234F1Z5' && r.data.customer.email === 'ravi@verma.example', 'Zoho customer added to the customer list', JSON.stringify(r.data));
+    r = await owner('POST', '/api/zoho/customers/import', { id: '6002' });
+    ok(r.data.existed === true, 'already in the list: not added twice');
+    r = await owner('GET', '/api/warranty/check?sn=BBEF5010001&part=Display');
+    ok(r.data.customer?.name === 'Verma Retail Pvt Ltd' && r.data.cover.bluebird, 'invoice customer matched to the customer list; BlueBird recognised', JSON.stringify(r.data));
+    r = await owner('PUT', '/api/settings/warranty', { on: false, rules: { printerMonths: 12, bluebirdMonths: 12, headMonths: 12, headKm: 25, platenKm: 25, adaptorMonths: 3 } });
+    ok(r.data.on === false, 'turned off again');
+  } finally { zm.kill(); }
+}
+
 // ---- Voice / text commands (Claude + Sarvam stand-ins) ----
 console.log('Voice and text commands');
 {

@@ -195,6 +195,7 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
     {user.role === 'Admin' && <MailSenderPanel user={user} />}
     {user.role === 'Admin' && <AssistPanel />}
     {user.role === 'Admin' && <OemMailPanel />}
+    {user.role === 'Admin' && <WarrantyPanel />}
     <BulkPhotosPanel boot={boot} reloadBoot={reloadBoot} />
     <PrivacyPanel />
     {user.company.modules?.includes('carepack') && <CarePackSettings s0={s0} reloadBoot={reloadBoot} />}
@@ -297,6 +298,49 @@ function ZohoSettings({ s0, reloadBoot }) {
         {(st.connected || st.secret) && <button type="button" className="btn danger small" disabled={busy === 'dis'} onClick={() => { if (confirm('Disconnect Zoho Books for this company? The saved secret and token are deleted.')) act('dis', () => del('/api/settings/zoho')); }}>Disconnect</button>}
       </div>
       {st.connected && <ZohoWritebackPanel />}
+    </section>
+  );
+}
+
+// Standard warranty from Zoho sales invoices; out of cover blocks new RMAs.
+function WarrantyPanel() {
+  const toast = useToast();
+  const [w, setW] = useState(null);
+  const [busy, setBusy] = useState('');
+  useEffect(() => { get('/api/settings/warranty').then(setW).catch(() => {}); }, []);
+  if (!w) return null;
+  const R = w.rules;
+  const setR = (k) => (e) => setW({ ...w, rules: { ...R, [k]: e.target.value } });
+  async function save(on = w.on) {
+    setBusy('save');
+    try { setW(await api('PUT', '/api/settings/warranty', { on, rules: R })); toast('Saved'); } catch (e) { toast(e.message, true); } finally { setBusy(''); }
+  }
+  async function sync() {
+    setBusy('sync');
+    try { const r = await post('/api/warranty/sync', {}); toast(`Read ${r.invoices} invoice${r.invoices === 1 ? '' : 's'} · ${r.serials} serial${r.serials === 1 ? '' : 's'}${r.finished ? '' : ' · more to read, press again'}`); setW(await get('/api/settings/warranty')); }
+    catch (e) { toast(e.message, true); } finally { setBusy(''); }
+  }
+  const num = (k, label, hint) => <Field label={label} hint={hint}><input type="number" min={0} value={R[k]} onChange={setR(k)} style={{ width: 110 }} /></Field>;
+  return (
+    <section className="panel">
+      <div className="spread"><h2>Standard warranty</h2><span className={`pill ${w.on ? 'ok' : ''}`}>{w.on ? 'On' : 'Off'}</span></div>
+      <p className="muted small">For devices without a care pack, the sales invoice in Zoho Books (serial numbers on the invoice line) gives the warranty. A new RMA is <b>blocked</b> when the device is out of warranty.
+        Sales invoices are read from Zoho every hour (10 am – 6 pm, Mon–Sat), about 150 at a time, starting with the last 13 months.</p>
+      <div className="fields">
+        {num('printerMonths', 'Printers: months from invoice')}
+        {num('headMonths', 'Print head: months', 'whichever is earlier with km')}
+        {num('headKm', 'Print head: km (TPH mileage)')}
+        {num('platenKm', 'Platen roller: km (printer mileage)')}
+        {num('adaptorMonths', 'Power adaptor: months')}
+        {num('bluebirdMonths', 'BlueBird devices: months', 'breakage never covered')}
+      </div>
+      <p className="small muted">Sales register: {w.register.serials} serial{w.register.serials === 1 ? '' : 's'}{w.register.from ? ` from invoices ${w.register.from} to ${w.register.to}` : ''}.
+        {w.last ? ` Last read ${new Date(w.last.at).toLocaleString('en-IN')}: ${w.last.invoices} invoices.` : ''}</p>
+      <div className="row" style={{ marginTop: 8 }}>
+        <button type="button" className="btn ghost small" disabled={busy === 'save'} onClick={() => save()}>Save rules</button>
+        <button type="button" className="btn ghost small" disabled={busy === 'sync'} onClick={sync}>{busy === 'sync' ? 'Reading Zoho…' : 'Read invoices now'}</button>
+        <button type="button" className={`btn small ${w.on ? 'ghost' : 'primary'}`} disabled={busy === 'save'} onClick={() => save(!w.on)}>{w.on ? 'Turn off' : 'Turn on'}</button>
+      </div>
     </section>
   );
 }

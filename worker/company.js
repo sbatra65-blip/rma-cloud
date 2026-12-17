@@ -12,6 +12,7 @@ import { chaseMethods, migrateChase } from './chase.js';
 import { convZohoMethods } from './convzoho.js';
 import { assistMethods } from './assist.js';
 import { migrateOemMail, oemMailMethods } from './oemmail.js';
+import { migrateWarranty, warrantyMethods } from './warranty.js';
 import { DurableObject } from 'cloudflare:workers';
 import { uuid } from './crypto.js';
 import { Checker, ValidationError, today, istParts, daysBetween } from './validate.js';
@@ -166,7 +167,7 @@ export class Company extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    ctx.blockConcurrencyWhile(async () => { this.migrate(); migrateChase(this.sql); migrateOemMail(this.sql); });
+    ctx.blockConcurrencyWhile(async () => { this.migrate(); migrateChase(this.sql); migrateOemMail(this.sql); migrateWarranty(this.sql); });
   }
 
   // Transactions that block deleting the company from the console (masters and settings do not count).
@@ -485,7 +486,7 @@ export class Company extends DurableObject {
       draftUpdate: 'edit', draftDelete: 'edit', draftCount: 'read', bulkPhotosSet: 'admin',
       draftConfigPhotos: 'edit', draftConfigSave: 'edit', configReadSet: 'admin',
       // printer conversions / upgrades
-      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convZohoItems: 'edit', convZohoSerials: 'edit', convZohoPlan: 'edit', convZohoPost: 'admin', oemMailSettings: 'admin', oemMailSave: 'admin', oemMailLog: 'edit', oemMailCheckNow: 'edit', oemMailStatus: 'edit', oemMailAssign: 'edit', oemMailRun: 'system', assistStatus: 'read', assistSettings: 'admin', assistSave: 'admin', assistBegin: 'read', assistResolve: 'read', assistDone: 'read', convZohoRefresh: 'edit', convZohoRequest: 'edit', convZohoCancel: 'edit', zwbSettings: 'read', zwbSave: 'admin', zwbLocations: 'admin', convVendorAdd: 'edit',
+      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convZohoItems: 'edit', convZohoSerials: 'edit', convZohoPlan: 'edit', convZohoPost: 'admin', wrSettings: 'admin', wrSave: 'admin', wrSyncNow: 'admin', wrScheduled: 'system', wrCheck: 'edit', zohoCustomerSearch: 'edit', zohoCustomerImport: 'edit', oemMailSettings: 'admin', oemMailSave: 'admin', oemMailLog: 'edit', oemMailCheckNow: 'edit', oemMailStatus: 'edit', oemMailAssign: 'edit', oemMailRun: 'system', assistStatus: 'read', assistSettings: 'admin', assistSave: 'admin', assistBegin: 'read', assistResolve: 'read', assistDone: 'read', convZohoRefresh: 'edit', convZohoRequest: 'edit', convZohoCancel: 'edit', zwbSettings: 'read', zwbSave: 'admin', zwbLocations: 'admin', convVendorAdd: 'edit',
       convEmailDefaults: 'edit', convEmailBuild: 'edit', convEmailRecord: 'edit', convAck: 'edit', convDelete: 'manage',
       // manage: Admin and Manager (masters, import)
       saveMaster: 'manage', deleteMaster: 'manage', importTickets: 'manage', importCustomers: 'manage',
@@ -540,7 +541,7 @@ export class Company extends DurableObject {
     const logo = this.one('SELECT updated_at FROM files WHERE id = ?', 'company_logo');
     const since = user?.trialStarted ? Date.parse(`${user.trialStarted}T00:00:00+05:30`) : 0;
     const trialRmasUsed = user?.plan === 'trial' ? this.one('SELECT COUNT(*) AS n FROM tickets WHERE COALESCE(is_imported, 0) = 0 AND created_at >= ?', since).n : null;
-    return { ...s, ...this.cpSettings(), reminder_plan: this.reminderPlan(), bulk_photos: s.bulk_photos !== '0', oem_mail: this.one("SELECT value FROM meta WHERE key = 'oemmail:on'")?.value === '1', config_read: s.config_read !== '0', template: tpl || null, logoAt: logo?.updated_at || null, trialRmasUsed };
+    return { ...s, ...this.cpSettings(), reminder_plan: this.reminderPlan(), bulk_photos: s.bulk_photos !== '0', oem_mail: this.one("SELECT value FROM meta WHERE key = 'oemmail:on'")?.value === '1', warranty_on: this.one("SELECT value FROM meta WHERE key = 'warranty:on'")?.value === '1', config_read: s.config_read !== '0', template: tpl || null, logoAt: logo?.updated_at || null, trialRmasUsed };
   }
   saveSettings(user, b) {
     const c = new Checker(b);
@@ -848,6 +849,8 @@ export class Company extends DurableObject {
     if (!v.customer_email && /@/.test(cust.email || '')) v.customer_email = String(cust.email).split(/[,;\s]+/)[0];
     if (!v.customer_email) throw new ValidationError({ customer_email: 'Customer email is required. Status updates and the tracking link go there.' });
     const device = this.cpEnsureEligible(v.printer_sn);
+    // Standard warranty (when turned on): no care pack → the Zoho sales invoice decides; out of cover blocks the RMA.
+    const std = device ? (this.wrCfg().on ? { cover_type: 'care_pack' } : {}) : addToCarePack ? {} : this.wrEnsure({ ...v, physical_damage: ticket?.physical_damage ? 1 : 0 });
     const dup = this.applyDuplicateGate(user, v, overrideReason, 0);
     // Free trial: up to 50 new RMAs (old records brought in by import or migration do not count).
     if (user.plan === 'trial') {
@@ -862,7 +865,7 @@ export class Company extends DurableObject {
     }
     const now = Date.now();
     const ticketNo = this.nextTicketNo(user.ticketPrefix || 'INF', istParts(now).ym);
-    const row = { ...v, ...dup, ...head, ...psn, ticket_no: ticketNo, status: STATUS.OPEN, created_at: now, updated_at: now, created_by: user.name, updated_by: user.name };
+    const row = { ...v, ...std, ...dup, ...head, ...psn, ticket_no: ticketNo, status: STATUS.OPEN, created_at: now, updated_at: now, created_by: user.name, updated_by: user.name };
     const cols = Object.keys(row);
     this.sql.exec(`INSERT INTO tickets (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(',')})`, ...cols.map((k) => row[k]));
     const id = this.one('SELECT last_insert_rowid() AS id').id;
@@ -1597,4 +1600,4 @@ export function parseLooseDate(v) {
   return { date, ms };
 }
 
-Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods, oemMailMethods);
+Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods, oemMailMethods, warrantyMethods);

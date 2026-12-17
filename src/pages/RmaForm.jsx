@@ -60,6 +60,9 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
   const [override, setOverride] = useState({ on: false, reason: '' });
   const [showShip, setShowShip] = useState(false);
   const [cover, setCover] = useState(null);
+  const [wr, setWr] = useState(null); // standard warranty check result
+  const [wrInv, setWrInv] = useState('');
+  const [damage, setDamage] = useState(false);
   const [cpAdd, setCpAdd] = useState({ reason: '', batchId: '' });
   const [headReason, setHeadReason] = useState({});
   const [snNote, setSnNote] = useState({});
@@ -153,6 +156,17 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
     }, 400);
     return () => clearTimeout(t);
   }, [f.printer_sn]);
+
+  // Standard warranty (when turned on): no care pack → the sales invoice in Zoho decides the cover.
+  const wrOn = !!boot.settings?.warranty_on && !editing;
+  const p0 = parts[0] || {};
+  const wrKey = JSON.stringify([f.printer_sn, p0.faulty_part, p0.tph_mileage, f.printer_mileage, damage, f.printer_model, cover === false]);
+  const checkWarranty = (inv) => {
+    if (!wrOn || cover !== false || f.printer_sn.trim().length < 4) { setWr(null); return; }
+    const q = new URLSearchParams({ sn: f.printer_sn, part: p0.faulty_part || '', tph: p0.tph_mileage ?? '', pm: f.printer_mileage ?? '', damage: damage ? '1' : '0', model: f.printer_model || '', invoice: inv || '' });
+    get(`/api/warranty/check?${q}`).then((r) => { setWr(r); if (r.found && r.sale?.invoice_date) setF((x) => (x.purchase_date ? x : { ...x, purchase_date: r.sale.invoice_date })); }).catch((e) => setWr({ found: false, problem: e.message }));
+  };
+  useEffect(() => { const t = setTimeout(() => checkWarranty(''), 500); return () => clearTimeout(t); }, [wrKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Printer converted after sale (Conversions module): show it and use the model it is now.
   const convOn = (user.company.modules || []).includes('conversions');
@@ -299,7 +313,7 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
         setBusy(`Raising ${i + 1} of ${parts.length}…`);
         const p = parts[i];
         const body = {
-          ticket: { ...f, category_id: f.category_id || defaultCat?.id || '', ...strip(p) },
+          ticket: { ...f, category_id: f.category_id || defaultCat?.id || '', ...strip(p), physical_damage: damage ? 1 : 0 },
           headReason: headReason[p.key] || undefined,
           partSnNote: snNote[p.key] || undefined,
           overrideReason: override.on && dups[p.key]?.blocks?.length ? override.reason : undefined,
@@ -400,6 +414,12 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
               {can.manage(user) && <option value="__new">+ Add a new customer…</option>}
             </select>
           </Field>
+          {boot.settings?.zoho_connected && !editing && <ZohoCustomerFind onPick={async (z) => {
+            try {
+              const r = await post('/api/zoho/customers/import', { id: z.id });
+              await reloadBoot?.(); pickCustomer(r.customer); toast(r.existed ? `${r.customer.name} chosen` : `${r.customer.name} added from Zoho and chosen`);
+            } catch (e) { toast(e.message, true); }
+          }} />}
           <Field label="Contact name"><input type="text" value={f.customer_contact_name} onChange={set('customer_contact_name')} /></Field>
           <Field label="Phone" error={errors.customer_phone}><input type="tel" value={f.customer_phone} onChange={set('customer_phone')} /></Field>
           <Field label="Email" required={!editing} error={errors.customer_email} hint="Status updates and the tracking link go here"><input type="email" inputMode="email" value={f.customer_email} onChange={set('customer_email')} /></Field>
@@ -452,6 +472,15 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
           <Field label="Delivery to user date" error={errors.delivery_to_user_date}><input type="date" max={todayISO()} value={f.delivery_to_user_date} onChange={set('delivery_to_user_date')} /></Field>
         </div>
         <CoverNote cover={cover} />
+        {wrOn && cover === false && f.printer_sn.trim().length >= 4 && <WarrantyBox wr={wr} inv={wrInv} setInv={setWrInv} onCheck={() => checkWarranty(wrInv)} damage={damage} setDamage={setDamage}
+          bluebird={!!wr?.cover?.bluebird || /blue\s*bird|bluebird|EF\d{3}|VF\d{3}|S\d{2}/i.test(f.printer_model || '')}
+          customerSet={!!f.customer_id} onUseCustomer={async () => {
+            try {
+              if (wr.customer) { pickCustomer(wr.customer.id ? customers.find((c) => c.id === wr.customer.id) || wr.customer : wr.customer); return; }
+              const r = await post('/api/zoho/customers/import', { id: wr.sale.customer_zoho_id });
+              await reloadBoot?.(); pickCustomer(r.customer); toast(r.existed ? 'Customer chosen' : 'Customer added from Zoho and chosen');
+            } catch (e) { toast(e.message, true); }
+          }} />}
         {converted && <div className="cfgpanel ok small">Converted {converted.model_from} → <b>{converted.model_to || converted.model_from}</b> on {fmtDate(converted.done_date)} (<Link to={`/conversions/${converted.id}`}>{converted.conv_no}</Link>). Parts fitted then count as the parts in the printer now.</div>}
         {!editing && notInCarePack && f.printer_sn.trim().length >= 4 && (
           <div className="stack" style={{ marginTop: 10 }}>
@@ -744,3 +773,53 @@ function ConfigPanel({ config, sn, reading, onRead }) {
     </div>
   );
 }
+
+// Customers straight from Zoho Books: picking one adds it to the customer list (if new) and chooses it.
+function ZohoCustomerFind({ onPick }) {
+  const [q, setQ] = useState('');
+  const [list, setList] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (q.trim().length < 2) { setList(null); return undefined; }
+    const t = setTimeout(() => { setBusy(true); get(`/api/zoho/customers?q=${encodeURIComponent(q.trim())}`).then((r) => setList(r.customers)).catch(() => setList([])).finally(() => setBusy(false)); }, 350);
+    return () => clearTimeout(t);
+  }, [q]);
+  return (
+    <Field label="Or find the customer in Zoho Books" className="wide" hint="Type 2+ letters of the name; picking one adds it to your customer list">
+      <div className="suggest">
+        <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={busy ? 'Searching Zoho…' : 'Customer name in Zoho'} aria-label="Find the customer in Zoho Books" />
+        {list && <ul role="listbox">{list.length ? list.map((c) => (
+          <li key={c.id}><button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => { setList(null); setQ(''); onPick(c); }}>
+            <span>{c.name}</span>{(c.company && c.company !== c.name) || c.phone ? <small>{[c.company !== c.name ? c.company : null, c.phone].filter(Boolean).join(' · ')}</small> : null}</button></li>))
+          : <li><button type="button" disabled><span>No customer found in Zoho</span></button></li>}</ul>}
+      </div>
+    </Field>
+  );
+}
+
+// Standard warranty result for a serial without a care pack.
+function WarrantyBox({ wr, inv, setInv, onCheck, damage, setDamage, bluebird, customerSet, onUseCustomer }) {
+  const d = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
+  return (
+    <div className={`cfgpanel small ${wr?.found ? (wr.cover.ok ? 'ok' : 'bad') : ''}`} style={{ marginTop: 10 }}>
+      {!wr && <span className="muted">Checking the standard warranty…</span>}
+      {wr?.found && <>
+        <div><b>{wr.cover.ok ? `Standard warranty till ${d(wr.cover.end)}` : 'Out of standard warranty — the RMA cannot be raised'}</b></div>
+        <div>Sold on invoice <b className="mono">{wr.sale.invoice_no}</b> dated {d(wr.sale.invoice_date)} to {wr.sale.customer_name}{wr.sale.item_name ? ` · ${wr.sale.item_name}` : ''}</div>
+        <div className="muted">{wr.cover.rule}</div>
+        {wr.cover.reasons.map((r, i) => <div key={i} className="err-text">{r}</div>)}
+        {!customerSet && wr.sale.customer_name && <button type="button" className="btn ghost small" style={{ marginTop: 6 }} onClick={onUseCustomer}>Use customer {wr.sale.customer_name}</button>}
+      </>}
+      {wr && !wr.found && <>
+        <div><b>Not found in the sales invoices TrackMyRMA has read from Zoho.</b> Enter the sales invoice number to check the warranty.</div>
+        {wr.problem && <div className="err-text">{wr.problem}</div>}
+        <div className="row" style={{ marginTop: 6, gap: 6 }}>
+          <input type="text" value={inv} onChange={(e) => setInv(e.target.value.toUpperCase())} placeholder="e.g. IS-GST-2627-0599" aria-label="Sales invoice number" style={{ maxWidth: 220 }} />
+          <button type="button" className="btn ghost small" onClick={onCheck}>Check invoice</button>
+        </div>
+      </>}
+      {bluebird && <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={damage} onChange={(e) => setDamage(e.target.checked)} /> Physical damage / breakage (not covered by BlueBird standard warranty)</label>}
+    </div>
+  );
+}
+

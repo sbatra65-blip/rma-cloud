@@ -15,6 +15,21 @@ const serials = {
   2002: ['1T262802966', '1T262802969'],
 };
 const adjustments = [];
+const dAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+const INVOICES = [
+  { invoice_id: '7001', invoice_number: 'IS-GST-2627-0101', date: dAgo(100), status: 'paid', customer_id: '6001', customer_name: 'Sharma Printer Care',
+    line_items: [{ name: 'TSC TE310 Printer', sku: 'TE310-A001', item_id: '1001', quantity: 2, serial_numbers: ['WARR0001', 'WARR0002'] }, { name: 'Labels', sku: 'LBL', quantity: 10 }] },
+  { invoice_id: '7002', invoice_number: 'IS-GST-2526-0900', date: dAgo(500), status: 'paid', customer_id: '6001', customer_name: 'Sharma Printer Care',
+    line_items: [{ name: 'TSC TE310 Printer', sku: 'TE310-A001', item_id: '1001', quantity: 1, serial_numbers: ['WARROLD01'] }] },
+  { invoice_id: '7003', invoice_number: 'IS-GST-2627-0102', date: dAgo(40), status: 'sent', customer_id: '6002', customer_name: 'Verma Retail Pvt Ltd',
+    line_items: [{ name: 'BLUEBIRD EF501 Mobile Computer', sku: 'EF501-BB', item_id: '1005', quantity: 1, serial_numbers: ['BBEF5010001'] }] },
+  { invoice_id: '7004', invoice_number: 'IS-GST-2627-0103', date: dAgo(20), status: 'sent', customer_id: '6002', customer_name: 'Verma Retail Pvt Ltd', hidden: true,
+    line_items: [{ name: 'TSC TE310 Printer', sku: 'TE310-A001', item_id: '1001', quantity: 1, serial_numbers: ['WARRLATE1'] }] },
+];
+const CONTACTS = [
+  { contact_id: '6002', contact_name: 'Verma Retail Pvt Ltd', company_name: 'Verma Retail Pvt Ltd', gst_no: '07ABCDE1234F1Z5', email: 'it@verma.example', mobile: '9810000000',
+    billing_address: { address: '12 Market Road', city: 'New Delhi', state: 'Delhi', zip: '110001', country: 'India' }, contact_persons: [{ first_name: 'Ravi', last_name: 'Verma', email: 'ravi@verma.example', mobile: '9810000001', is_primary_contact: true }] },
+];
 http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -37,6 +52,25 @@ http.createServer((req, res) => {
     if (id === '9999') return send(401, { code: 57, message: 'You are not authorized to perform this operation (invalid oauth scope)' });
     return send(200, { code: 0, serial_numbers: (serials[id] || []).map((sn, k) => ({ serialnumber_id: `${id}${k}`, serialnumber: sn, status: 'active', is_transacted_out: false })) });
   }
+  // Books: sales invoices with serials, contacts
+  if (u.pathname === '/books/v3/invoices' && u.searchParams.get('invoice_number')) {
+    const n = u.searchParams.get('invoice_number');
+    const hit = INVOICES.find((i) => i.invoice_number === n);
+    return send(200, { code: 0, invoices: hit ? [{ invoice_id: hit.invoice_id, invoice_number: hit.invoice_number, date: hit.date, status: 'sent' }] : [], page_context: { has_more_page: false } });
+  }
+  if (u.pathname === '/books/v3/invoices') {
+    const start = u.searchParams.get('date_start') || '0000';
+    const list = INVOICES.filter((i) => i.date >= start && !i.hidden).map((i) => ({ invoice_id: i.invoice_id, invoice_number: i.invoice_number, date: i.date, status: 'paid' }));
+    return send(200, { code: 0, invoices: list, page_context: { has_more_page: false } });
+  }
+  { const mm = u.pathname.match(/^\/books\/v3\/invoices\/(\d+)$/);
+    if (mm) { const i = INVOICES.find((x) => x.invoice_id === mm[1]); return i ? send(200, { code: 0, invoice: i }) : send(404, { code: 5, message: 'Invoice not found' }); } }
+  if (u.pathname === '/books/v3/contacts') {
+    const q = (u.searchParams.get('search_text') || '').toLowerCase();
+    return send(200, { code: 0, contacts: CONTACTS.filter((c) => c.contact_name.toLowerCase().includes(q)).map((c) => ({ contact_id: c.contact_id, contact_name: c.contact_name, company_name: c.company_name, email: c.email, mobile: c.mobile })) });
+  }
+  { const mm = u.pathname.match(/^\/books\/v3\/contacts\/(\d+)$/);
+    if (mm) { const c = CONTACTS.find((x) => x.contact_id === mm[1]); return c ? send(200, { code: 0, contact: c }) : send(404, { code: 5, message: 'Contact not found' }); } }
   // Zoho Mail (read only)
   if (u.pathname === '/api/accounts') return send(200, { status: { code: 200 }, data: [{ accountId: '777', primaryEmailAddress: 'owner@demo.example' }] });
   if (u.pathname === '/api/accounts/777/folders') return send(200, { status: { code: 200 }, data: [{ folderId: '11', folderName: 'Inbox' }, { folderId: '22', folderName: 'RMA Emails' }, { folderId: '33', folderName: 'Sent' }] });

@@ -252,6 +252,43 @@ export class Zoho {
     };
   }
 
+  // ---------- Standard warranty: sales invoices with serial numbers, customers ----------
+  // Invoices dated on/after dateStart (oldest first), one page.
+  async invoicePage({ dateStart, page = 1, perPage = 200 }) {
+    const d = await this.call('GET', 'invoices', { query: { date_start: dateStart, sort_column: 'date', sort_order: 'A', page, per_page: perPage } });
+    return { invoices: (d.invoices || []).filter((i) => !['void', 'draft'].includes(String(i.status))).map((i) => ({ id: str(i.invoice_id), number: str(i.invoice_number), date: str(i.date) })),
+      more: !!d.page_context?.has_more_page };
+  }
+  // Lines of one invoice that carry serial numbers.
+  async invoiceSerials(id) {
+    const { invoice: i } = await this.call('GET', `invoices/${id}`);
+    if (!i) return null;
+    return {
+      id: str(i.invoice_id), number: str(i.invoice_number), date: str(i.date), status: str(i.status), customerId: str(i.customer_id), customerName: str(i.customer_name),
+      lines: (i.line_items || []).filter((l) => Array.isArray(l.serial_numbers) && l.serial_numbers.length)
+        .map((l) => ({ name: first(l.name, l.item_name) || '', sku: str(l.sku), itemId: str(l.item_id), serials: l.serial_numbers.map((x) => String(x).trim()).filter(Boolean) })),
+    };
+  }
+  async invoiceIdByNumber(number) {
+    const list = await this.call('GET', 'invoices', { query: { invoice_number: number } });
+    const hit = (list.invoices || []).find((i) => String(i.invoice_number).toUpperCase() === String(number).toUpperCase());
+    return hit ? str(hit.invoice_id) : null;
+  }
+  async customerSearch(text) {
+    const d = await this.call('GET', 'contacts', { query: { contact_type: 'customer', search_text: text, per_page: 20, status: 'active' } });
+    return (d.contacts || []).map((c) => ({ id: str(c.contact_id), name: str(c.contact_name) || str(c.company_name), company: str(c.company_name), email: str(c.email), phone: str(c.mobile) || str(c.phone) }));
+  }
+  async customerGet(id) {
+    const { contact: c } = await this.call('GET', `contacts/${id}`);
+    if (!c) return null;
+    const b = c.billing_address || {};
+    const p = (c.contact_persons || []).find((x) => x.is_primary_contact) || (c.contact_persons || [])[0] || {};
+    return {
+      id: str(c.contact_id), name: str(c.contact_name) || str(c.company_name), gstin: str(c.gst_no), email: str(p.email) || str(c.email), phone: str(p.mobile) || str(p.phone) || str(c.mobile) || str(c.phone),
+      contactName: [p.first_name, p.last_name].filter(Boolean).join(' ') || '', address: [b.address, b.street2].filter(Boolean).join(', '), city: str(b.city), state: str(b.state), postal: str(b.zip), country: str(b.country) || 'India',
+    };
+  }
+
   poSummary(p) {
     return {
       id: str(p.purchaseorder_id), number: str(p.purchaseorder_number), reference: str(p.reference_number), vendorName: str(p.vendor_name),

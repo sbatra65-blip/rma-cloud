@@ -934,6 +934,16 @@ async function handle(request, env, ctx) {
   if (path === '/api/settings/zoho' && method === 'POST') return respond(await ccall(env, user, 'zohoSaveConfig', await body(request)));
   if (path === '/api/settings/zoho' && method === 'DELETE') return respond(await ccall(env, user, 'zohoDisconnect'));
   if (path === '/api/settings/zoho/connect' && method === 'POST') return respond(await ccall(env, user, 'zohoConnect', await body(request)));
+  // Standard warranty + Zoho customers
+  if (path === '/api/settings/warranty' && method === 'GET') return respond(await ccall(env, user, 'wrSettings'));
+  if (path === '/api/settings/warranty' && method === 'PUT') return respond(await ccall(env, user, 'wrSave', await body(request)));
+  if (path === '/api/warranty/sync' && method === 'POST') return respond(await ccall(env, user, 'wrSyncNow', {}));
+  if (path === '/api/warranty/check' && method === 'GET') {
+    const q = url.searchParams;
+    return respond(await ccall(env, user, 'wrCheck', { sn: q.get('sn'), invoiceNo: q.get('invoice'), part: q.get('part'), tph: q.get('tph'), printerMileage: q.get('pm'), damage: q.get('damage') === '1', model: q.get('model') }));
+  }
+  if (path === '/api/zoho/customers' && method === 'GET') return respond(await ccall(env, user, 'zohoCustomerSearch', { q: url.searchParams.get('q') }));
+  if (path === '/api/zoho/customers/import' && method === 'POST') { const b = await body(request); return respond(await ccall(env, user, 'zohoCustomerImport', { id: b.id })); }
   // OEM case emails → RMA updates
   if (path === '/api/settings/oem-mail' && method === 'GET') return respond(await ccall(env, user, 'oemMailSettings'));
   if (path === '/api/settings/oem-mail' && method === 'PUT') return respond(await ccall(env, user, 'oemMailSave', await body(request)));
@@ -1654,6 +1664,7 @@ async function runOemMail(env) {
   for (const c of companies) {
     const sys = { userId: null, name: 'System', role: 'System', companyId: c.companyId, companyName: c.name, ticketPrefix: c.ticketPrefix };
     try {
+      try { await ccall(env, sys, 'wrScheduled', {}); } catch (e) { console.error('warranty sync', c.code, e); }
       const r = await ccall(env, sys, 'oemMailRun', {});
       if (r?.updated) await flushCustomerNotices(env, sys, new URL(appUrl));
     } catch (e) { console.error('oem mail', c.code, e); }
