@@ -10,6 +10,7 @@ import RmaForm from './pages/RmaForm.jsx';
 import RmaDetail from './pages/RmaDetail.jsx';
 import Batches from './pages/Batches.jsx';
 import Reminders from './pages/Reminders.jsx';
+import OemEmails from './pages/OemEmails.jsx';
 import Reports from './pages/Reports.jsx';
 import Import from './pages/Import.jsx';
 import Masters from './pages/Masters.jsx';
@@ -140,6 +141,7 @@ function Shell() {
   else if (has('carepack') && (m = route.match(/^\/care-packs\/(\d+)\/po$/)) && can.edit(user)) page = <CarePackPo {...common} id={m[1]} key={`po${m[1]}`} />;
   else if (has('carepack') && (m = route.match(/^\/care-packs\/(\d+)$/))) page = <CarePackDetail {...common} id={m[1]} key={`cp${m[1]}`} />;
   else if (route === '/reminders') page = <Reminders {...common} />;
+  else if (route === '/oem-emails') page = <OemEmails {...common} />;
   else if (route === '/reports' && has('reports')) page = <Reports {...common} />;
   else if (route === '/import' && can.manage(user) && has('import')) page = <Import {...common} />;
   else if (route === '/devices') page = <DeviceHistory {...common} key="devices" />;
@@ -161,6 +163,7 @@ function Shell() {
     has('carepack') && { to: '/care-packs', icon: 'shield', label: 'Care packs' },
     has('conversions') && { to: '/conversions', icon: 'printer', label: 'Conversions' },
     { to: '/reminders', icon: 'bell', label: 'Reminders', count: reminderCount },
+    boot.settings?.oem_mail && can.edit(user) && { to: '/oem-emails', icon: 'mail', label: 'OEM emails' },
     { to: '/devices', icon: 'history', label: 'Device history' },
     has('reports') && { to: '/reports', icon: 'chart', label: 'Reports' },
     { group: 'Data' },
@@ -238,6 +241,7 @@ function More({ user, boot, onLogout }) {
   const items = [
     bulk && ['/rma/bulk', 'camera', 'Bulk from photos', 'Upload zips of photos named with printer serials — one draft RMA each'],
     bulk && ['/drafts', 'edit', 'Draft RMAs', 'Check each draft and accept it as an RMA'],
+    boot?.settings?.oem_mail && can.edit(user) && ['/oem-emails', 'mail', 'OEM emails', 'OEM case emails read every hour and the RMAs they updated'],
     has('batches') && ['/batches', 'truck', 'OEM batches', 'Dispatch RMAs to the OEM together, packing list'],
     has('conversions') && ['/conversions', 'printer', 'Conversions', 'Printer upgrades — model, head resolution, RFID — and the OEM email'],
     has('carepack') && ['/care-packs', 'shield', 'Care packs', 'Printers sold with care packs, OEM PO, OEM invoice, payment'],

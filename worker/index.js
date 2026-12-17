@@ -937,6 +937,7 @@ async function handle(request, env, ctx) {
   // OEM case emails → RMA updates
   if (path === '/api/settings/oem-mail' && method === 'GET') return respond(await ccall(env, user, 'oemMailSettings'));
   if (path === '/api/settings/oem-mail' && method === 'PUT') return respond(await ccall(env, user, 'oemMailSave', await body(request)));
+  if (path === '/api/oem-mail/status' && method === 'GET') return respond(await ccall(env, user, 'oemMailStatus'));
   if (path === '/api/oem-mail/log' && method === 'GET') return respond(await ccall(env, user, 'oemMailLog', {}));
   if (path === '/api/oem-mail/assign' && method === 'POST') {
     const b = await body(request);

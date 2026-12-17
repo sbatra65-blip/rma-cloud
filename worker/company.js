@@ -485,7 +485,7 @@ export class Company extends DurableObject {
       draftUpdate: 'edit', draftDelete: 'edit', draftCount: 'read', bulkPhotosSet: 'admin',
       draftConfigPhotos: 'edit', draftConfigSave: 'edit', configReadSet: 'admin',
       // printer conversions / upgrades
-      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convZohoItems: 'edit', convZohoSerials: 'edit', convZohoPlan: 'edit', convZohoPost: 'admin', oemMailSettings: 'admin', oemMailSave: 'admin', oemMailLog: 'manage', oemMailCheckNow: 'admin', oemMailAssign: 'manage', oemMailRun: 'system', assistStatus: 'read', assistSettings: 'admin', assistSave: 'admin', assistBegin: 'read', assistResolve: 'read', assistDone: 'read', convZohoRefresh: 'edit', convZohoRequest: 'edit', convZohoCancel: 'edit', zwbSettings: 'read', zwbSave: 'admin', zwbLocations: 'admin', convVendorAdd: 'edit',
+      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convZohoItems: 'edit', convZohoSerials: 'edit', convZohoPlan: 'edit', convZohoPost: 'admin', oemMailSettings: 'admin', oemMailSave: 'admin', oemMailLog: 'edit', oemMailCheckNow: 'edit', oemMailStatus: 'edit', oemMailAssign: 'edit', oemMailRun: 'system', assistStatus: 'read', assistSettings: 'admin', assistSave: 'admin', assistBegin: 'read', assistResolve: 'read', assistDone: 'read', convZohoRefresh: 'edit', convZohoRequest: 'edit', convZohoCancel: 'edit', zwbSettings: 'read', zwbSave: 'admin', zwbLocations: 'admin', convVendorAdd: 'edit',
       convEmailDefaults: 'edit', convEmailBuild: 'edit', convEmailRecord: 'edit', convAck: 'edit', convDelete: 'manage',
       // manage: Admin and Manager (masters, import)
       saveMaster: 'manage', deleteMaster: 'manage', importTickets: 'manage', importCustomers: 'manage',
@@ -540,7 +540,7 @@ export class Company extends DurableObject {
     const logo = this.one('SELECT updated_at FROM files WHERE id = ?', 'company_logo');
     const since = user?.trialStarted ? Date.parse(`${user.trialStarted}T00:00:00+05:30`) : 0;
     const trialRmasUsed = user?.plan === 'trial' ? this.one('SELECT COUNT(*) AS n FROM tickets WHERE COALESCE(is_imported, 0) = 0 AND created_at >= ?', since).n : null;
-    return { ...s, ...this.cpSettings(), reminder_plan: this.reminderPlan(), bulk_photos: s.bulk_photos !== '0', config_read: s.config_read !== '0', template: tpl || null, logoAt: logo?.updated_at || null, trialRmasUsed };
+    return { ...s, ...this.cpSettings(), reminder_plan: this.reminderPlan(), bulk_photos: s.bulk_photos !== '0', oem_mail: this.one("SELECT value FROM meta WHERE key = 'oemmail:on'")?.value === '1', config_read: s.config_read !== '0', template: tpl || null, logoAt: logo?.updated_at || null, trialRmasUsed };
   }
   saveSettings(user, b) {
     const c = new Checker(b);

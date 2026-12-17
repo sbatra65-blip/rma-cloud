@@ -310,6 +310,7 @@ export const oemMailMethods = {
     this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('oemmail:last', ?)", JSON.stringify(last));
     return last;
   },
+  oemMailStatus() { const c = this.oemMailCfg(); return { on: c.on, last: c.last }; },
   async oemMailCheckNow(user) { return this.oemMailRun({ force: true, user }); },
 };
 
