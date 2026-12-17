@@ -127,7 +127,8 @@ export const oemMailMethods = {
     if (b.imapOn && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user2)) throw err(422, 'Enter the mailbox address, e.g. jagdish@yourcompany.com');
     set('imap', JSON.stringify({ host, port: Math.round(Number(im.port) || 993), user: user2, folder: String(im.folder || 'INBOX').slice(0, 80) }));
     set('imap_on', b.imapOn ? '1' : '0');
-    if (im.pass) set('imap_pass', await encryptSecret(String(im.pass), this.env.ENC_KEY));
+    // App passwords have no spaces; Zoho shows them in groups, so spaces copied with them are removed.
+    if (im.pass) set('imap_pass', await encryptSecret(String(im.pass).replace(/\s+/g, ''), this.env.ENC_KEY));
     // RMA service provider per OEM (e.g. TSC → R-Logic).
     if (b.providers && typeof b.providers === 'object') {
       for (const [oid, name] of Object.entries(b.providers)) this.sql.exec('UPDATE oems SET rma_provider = ? WHERE id = ?', String(name || '').trim().slice(0, 60) || null, Number(oid) || 0);

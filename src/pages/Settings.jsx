@@ -347,7 +347,7 @@ function OemMailPanel() {
       <label className="check"><input type="checkbox" checked={c.imapOn} onChange={(e) => setC({ ...c, imapOn: e.target.checked })} /> Another mailbox by IMAP (e.g. jagdish@) — turn IMAP on for it and use an app password</label>
       {c.imapOn && <div className="fields">
         <Field label="Mailbox address"><input type="email" value={c.imap.user} onChange={setI('user')} placeholder="name@yourcompany.com" /></Field>
-        <Field label="App password" hint={c.imapHasPass ? 'Saved. Type a new one only to change it.' : 'The mailbox owner types it here; never send it by chat or email.'}><input type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} /></Field>
+        <Field label="App password" hint={c.imapHasPass ? 'Saved. Type a new one only to change it. Not the Zoho login password: make one in Zoho Accounts → Security → App Passwords.' : 'From Zoho Accounts → Security → App Passwords (not the login password). The mailbox owner types it here.'}><input type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} /></Field>
         <Field label="IMAP server" hint="Zoho Mail with your own domain: imappro.zoho.com (India: imappro.zoho.in)"><input type="text" value={c.imap.host} onChange={setI('host')} /></Field>
         <Field label="Folder"><input type="text" value={c.imap.folder} onChange={setI('folder')} /></Field>
       </div>}
