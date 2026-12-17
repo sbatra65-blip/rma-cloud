@@ -100,6 +100,7 @@ export const oemMailMethods = {
     return {
       on: g('on') === '1', zohoOn: g('zoho_on', '1') === '1', zohoFolder: g('zoho_folder', 'RMA Emails'),
       imapOn: g('imap_on') === '1', imap: { host: imap.host || 'imappro.zoho.com', port: imap.port || 993, user: imap.user || '', folder: imap.folder || 'INBOX' },
+      imapUseSender: g('imap_use_sender') === '1', senderUser: (() => { const m = this.mailCfg?.() || {}; return m.mode === 'own' && this.one("SELECT 1 AS x FROM meta WHERE key = 'mail:pass'") ? String(m.username || '').toLowerCase() : ''; })(),
       imapHasPass: !!g('imap_pass'), senders: g('senders', DEFAULT_SENDERS.join(', ')),
       daysIndia: Number(g('days_india', '6')) || 6, daysAbroad: g('days_abroad', '') === '' ? null : Number(g('days_abroad')), notifyCustomer: g('notify_customer') === '1',
       last: (() => { try { return JSON.parse(g('last', 'null')); } catch { return null; } })(),
@@ -127,6 +128,7 @@ export const oemMailMethods = {
     if (b.imapOn && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user2)) throw err(422, 'Enter the mailbox address, e.g. jagdish@yourcompany.com');
     set('imap', JSON.stringify({ host, port: Math.round(Number(im.port) || 993), user: user2, folder: String(im.folder || 'INBOX').slice(0, 80) }));
     set('imap_on', b.imapOn ? '1' : '0');
+    set('imap_use_sender', b.imapUseSender ? '1' : '0');
     // App passwords have no spaces; Zoho shows them in groups, so spaces copied with them are removed.
     if (im.pass) set('imap_pass', await encryptSecret(String(im.pass).replace(/\s+/g, ''), this.env.ENC_KEY));
     // RMA service provider per OEM (e.g. TSC → R-Logic).
@@ -166,7 +168,12 @@ export const oemMailMethods = {
     }
     if (cfg.imapOn && cfg.imap.user) {
       try {
-        const blob = this.one("SELECT value FROM meta WHERE key = 'oemmail:imap_pass'")?.value;
+        // Either its own app password, or the one already saved for the Sending mailbox (same address).
+        let blob = this.one("SELECT value FROM meta WHERE key = 'oemmail:imap_pass'")?.value;
+        if (cfg.imapUseSender) {
+          if (cfg.senderUser !== String(cfg.imap.user).toLowerCase()) throw err(422, `the Sending mailbox login is ${cfg.senderUser || 'not set'}, not ${cfg.imap.user}`);
+          blob = this.one("SELECT value FROM meta WHERE key = 'mail:pass'")?.value;
+        }
         if (!blob) throw err(422, 'the app password is not saved');
         const pass = await decryptSecret(blob, this.env.ENC_KEY);
         const port = this.env.IMAP_DEV_PORT ? Number(this.env.IMAP_DEV_PORT) : cfg.imap.port;

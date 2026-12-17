@@ -1214,8 +1214,12 @@ console.log('OEM case emails');
     let t2 = (await owner('GET', `/api/rma/${m2.id}`)).data.ticket;
     ok(t2.oem_rma_number === '00770681' && t2.status === 'OEM_PART_SHIPPED' && t2.oem_ship_via === 'FedEx' && t2.oem_awb === '860165053733' && /-12-10$/.test(t2.oem_ship_date || '') && /-12-16$/.test(t2.oem_eta || ''),
       'FedEx + AWB + dispatch date read; expected = +6 days', JSON.stringify(t2).slice(0, 400));
-    r = await owner('PUT', '/api/settings/oem-mail', { on: true, zohoOn: true, zohoFolder: 'RMA Emails', imapOn: true, imap: { host: 'imappro.zoho.com', user: 'jagdish@demo.example', pass: 'good-app-pass', folder: 'INBOX' },
+    // Re-use the app password already saved for the Sending mailbox (same address)
+    r = await owner('PUT', '/api/settings/mail-sender', { mode: 'own', provider: 'other', host: 'localhost', port: 2526, security: 'none', username: 'jagdish@demo.example', password: 'good-app-pass', fromName: 'Sharma Printer Care', fallback: false });
+    ok(r.status === 200, 'sending mailbox set to jagdish@', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('PUT', '/api/settings/oem-mail', { on: true, zohoOn: true, zohoFolder: 'RMA Emails', imapOn: true, imapUseSender: true, imap: { host: 'imappro.zoho.com', user: 'jagdish@demo.example', folder: 'INBOX' },
       senders: 'sfcustomeremail.com, tscprinters.com', daysIndia: 6, daysAbroad: '', notifyCustomer: true, providers: { [tsc.id]: 'R-Logic' } });
+    ok(r.data.imapUseSender === true && r.data.senderUser === 'jagdish@demo.example', 'reader uses the Sending mailbox password', JSON.stringify(r.data).slice(0, 300));
     r = await owner('POST', '/api/oem-mail/check', {});
     ok(r.status === 200 && !r.data.problems.length && r.data.read === 2, 'jagdish@ mailbox read over IMAP (only new emails)', JSON.stringify(r.data));
     r = await owner('GET', '/api/oem-mail/log');
@@ -1241,6 +1245,7 @@ console.log('OEM case emails');
     ok(r.status === 409, 'an applied email cannot be applied again');
     r = await owner('PUT', '/api/settings/oem-mail', { on: false, zohoOn: true, zohoFolder: 'RMA Emails', imapOn: false, imap: { host: 'imappro.zoho.com', user: 'jagdish@demo.example', folder: 'INBOX' }, daysIndia: 6, daysAbroad: '' });
     ok(r.data.on === false, 'turned off again');
+    await owner('DELETE', '/api/settings/mail-sender');
   } finally { zm.kill(); im.kill(); }
 }
 

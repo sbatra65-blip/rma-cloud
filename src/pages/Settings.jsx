@@ -317,7 +317,7 @@ function OemMailPanel() {
     setBusy('save');
     try {
       const r = await api('PUT', '/api/settings/oem-mail', { on: c.on, zohoOn: c.zohoOn, zohoFolder: c.zohoFolder, imapOn: c.imapOn, imap: { ...c.imap, pass: pass || undefined },
-        senders: c.senders, daysIndia: c.daysIndia, daysAbroad: c.daysAbroad ?? '', notifyCustomer: c.notifyCustomer, providers: c.providers });
+        imapUseSender: c.imapUseSender, senders: c.senders, daysIndia: c.daysIndia, daysAbroad: c.daysAbroad ?? '', notifyCustomer: c.notifyCustomer, providers: c.providers });
       setPass(''); setC({ ...r, providers: Object.fromEntries((r.oems || []).map((o) => [o.id, o.rma_provider || ''])) }); toast('Saved');
     } catch (e) { toast(e.message, true); } finally { setBusy(''); }
   }
@@ -347,7 +347,8 @@ function OemMailPanel() {
       <label className="check"><input type="checkbox" checked={c.imapOn} onChange={(e) => setC({ ...c, imapOn: e.target.checked })} /> Another mailbox by IMAP (e.g. jagdish@) — turn IMAP on for it and use an app password</label>
       {c.imapOn && <div className="fields">
         <Field label="Mailbox address"><input type="email" value={c.imap.user} onChange={setI('user')} placeholder="name@yourcompany.com" /></Field>
-        <Field label="App password" hint={c.imapHasPass ? 'Saved. Type a new one only to change it. Not the Zoho login password: make one in Zoho Accounts → Security → App Passwords.' : 'From Zoho Accounts → Security → App Passwords (not the login password). The mailbox owner types it here.'}><input type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} /></Field>
+        {c.senderUser && c.senderUser === String(c.imap.user || '').toLowerCase() && <label className="check wide"><input type="checkbox" checked={!!c.imapUseSender} onChange={(e) => setC({ ...c, imapUseSender: e.target.checked })} /> Use the app password already saved for the Sending mailbox ({c.senderUser})</label>}
+        {!(c.imapUseSender && c.senderUser === String(c.imap.user || '').toLowerCase()) && <Field label="App password" hint={c.imapHasPass ? 'Saved. Type a new one only to change it. Not the Zoho login password: make one in Zoho Accounts → Security → App Passwords.' : 'From Zoho Accounts → Security → App Passwords (not the login password). The mailbox owner types it here.'}><input type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} /></Field>}
         <Field label="IMAP server" hint="Zoho Mail with your own domain: imappro.zoho.com (India: imappro.zoho.in)"><input type="text" value={c.imap.host} onChange={setI('host')} /></Field>
         <Field label="Folder"><input type="text" value={c.imap.folder} onChange={setI('folder')} /></Field>
       </div>}
