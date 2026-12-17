@@ -942,6 +942,7 @@ async function handle(request, env, ctx) {
     const q = url.searchParams;
     return respond(await ccall(env, user, 'wrCheck', { sn: q.get('sn'), invoiceNo: q.get('invoice'), part: q.get('part'), tph: q.get('tph'), printerMileage: q.get('pm'), damage: q.get('damage') === '1', model: q.get('model') }));
   }
+  if (path === '/api/warranty/customer-devices' && method === 'GET') return respond(await ccall(env, user, 'wrCustomerDevices', { customerId: url.searchParams.get('customer') }));
   if (path === '/api/zoho/customers' && method === 'GET') return respond(await ccall(env, user, 'zohoCustomerSearch', { q: url.searchParams.get('q') }));
   if (path === '/api/zoho/customers/import' && method === 'POST') { const b = await body(request); return respond(await ccall(env, user, 'zohoCustomerImport', { id: b.id })); }
   // OEM case emails → RMA updates

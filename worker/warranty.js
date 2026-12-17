@@ -169,6 +169,35 @@ export const warrantyMethods = {
     return { cover_type: 'standard', warranty_invoice_no: sale.invoice_no, warranty_invoice_date: sale.invoice_date, warranty_end: c.end, physical_damage: Number(v.physical_damage) === 1 ? 1 : 0 };
   },
 
+  // Devices (serial-numbered items) sold to a customer, from Zoho invoices: reads up to 40 of their invoices not read yet
+  // (last 3 years), keeps them in the sales register, and lists every serial sold to them, newest first.
+  async wrCustomerDevices(user, { customerId }) {
+    migrateWarranty(this.sql);
+    const c = this.one('SELECT id, name FROM customers WHERE id = ?', Number(customerId) || 0);
+    if (!c) throw err(404, 'Choose the customer first.');
+    if (this.env.ZOHO_DEV_BASE) useZohoDev(this.env.ZOHO_DEV_BASE);
+    const z = await this.zoho();
+    let zid = this.one('SELECT customer_zoho_id FROM sales_serials WHERE customer_name = ? COLLATE NOCASE AND customer_zoho_id IS NOT NULL LIMIT 1', c.name)?.customer_zoho_id;
+    if (!zid) {
+      const hits = await z.customerSearch(c.name);
+      zid = (hits.find((h) => String(h.name).toLowerCase() === c.name.toLowerCase()) || (hits.length === 1 ? hits[0] : null))?.id || null;
+    }
+    let read = 0;
+    if (zid) {
+      const since = new Date(Date.now() - 3 * 366 * 86400000).toISOString().slice(0, 10);
+      for (const i of await z.invoicesForCustomer(zid, { dateStart: since })) {
+        if (this.one('SELECT 1 AS x FROM sales_invoices_seen WHERE invoice_id = ?', i.id)) continue;
+        if (read >= 40) break;
+        const inv = await z.invoiceSerials(i.id);
+        read++;
+        if (inv) this.wrStore(inv);
+      }
+    }
+    const rows = this.all(`SELECT serial, invoice_no, invoice_date, item_name, sku FROM sales_serials
+      WHERE (customer_zoho_id = ? OR customer_name = ? COLLATE NOCASE) ORDER BY invoice_date DESC, serial LIMIT 500`, zid || '-', c.name);
+    return { customer: c.name, zohoFound: !!zid, read, devices: rows.map((r) => ({ ...r, bluebird: isBlueBird(r.item_name, r.sku) })) };
+  },
+
   // Zoho customers for the RMA form; importing one adds it to the customer list.
   async zohoCustomerSearch(user, { q }) {
     if (String(q || '').trim().length < 2) return { customers: [] };

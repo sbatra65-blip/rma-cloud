@@ -1307,6 +1307,10 @@ console.log('Standard warranty');
     ok(r.status === 200 && !r.data.existed && r.data.customer.name === 'Verma Retail Pvt Ltd' && r.data.customer.gstin === '07ABCDE1234F1Z5' && r.data.customer.email === 'ravi@verma.example', 'Zoho customer added to the customer list', JSON.stringify(r.data));
     r = await owner('POST', '/api/zoho/customers/import', { id: '6002' });
     ok(r.data.existed === true, 'already in the list: not added twice');
+    const vcust = r.data.customer;
+    r = await owner('GET', `/api/warranty/customer-devices?customer=${vcust.id}`);
+    ok(r.status === 200 && r.data.zohoFound && r.data.devices.some((d) => d.serial === 'BBEF5010001' && d.bluebird && d.invoice_date) && r.data.devices.some((d) => d.serial === 'WARRLATE1'),
+      "customer's purchases from Zoho: serial, item, invoice date; BlueBird marked", JSON.stringify(r.data));
     r = await owner('GET', '/api/warranty/check?sn=BBEF5010001&part=Display');
     ok(r.data.customer?.name === 'Verma Retail Pvt Ltd' && r.data.cover.bluebird, 'invoice customer matched to the customer list; BlueBird recognised', JSON.stringify(r.data));
     r = await owner('PUT', '/api/settings/warranty', { on: false, rules: { printerMonths: 12, bluebirdMonths: 12, headMonths: 12, headKm: 25, platenKm: 25, adaptorMonths: 3 } });

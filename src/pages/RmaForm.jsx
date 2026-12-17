@@ -455,6 +455,16 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
             ))}
           </div>
         )}
+        {!editing && boot.settings?.zoho_connected && f.customer_id && <PurchasesPicker customerId={f.customer_id} customerName={f.customer_company} onPick={(d) => {
+          // Device type: BlueBird → the first category without a print head (mobile terminal); otherwise printers.
+          const c = d.bluebird ? (cats.find((x) => !x.has_head) || cat) : (cats.find((x) => x.code === 'PRN') || cats.find((x) => x.has_head) || cat);
+          const text = `${d.item_name || ''} ${d.sku || ''}`.toUpperCase();
+          const m = masters.models.filter((x) => x.active && x.code && text.includes(String(x.code).toUpperCase()) && (!x.category_id || !c || x.category_id === c.id))
+            .sort((a, b) => String(b.code).length - String(a.code).length)[0];
+          setF((x) => ({ ...x, category_id: c ? String(c.id) : x.category_id, printer_sn: d.serial, purchase_date: d.invoice_date || x.purchase_date,
+            printer_model: m ? m.code : (d.item_name || '').slice(0, 60), model_id: m ? String(m.id) : '' }));
+          toast(`${d.serial} · ${m ? m.code : d.item_name} · bought ${d.invoice_date ? `${d.invoice_date.slice(8, 10)}/${d.invoice_date.slice(5, 7)}/${d.invoice_date.slice(0, 4)}` : ''}`);
+        }} />}
         {!editing && cpOn && hasHead && <div style={{ marginBottom: 12 }}><CarePackPicker onPick={pickDevice} /></div>}
         <div className="fields three">
           <Field label="Product model" required error={errors.printer_model}>
@@ -822,6 +832,42 @@ function WarrantyBox({ enforced, wr, inv, setInv, onCheck, damage, setDamage, bl
         </div>
       </>}
       {bluebird && <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={damage} onChange={(e) => setDamage(e.target.checked)} /> Physical damage / breakage (not covered by BlueBird standard warranty)</label>}
+    </div>
+  );
+}
+
+// Devices this customer bought (serials on their Zoho invoices): picking one fills type, model, serial and purchase date.
+function PurchasesPicker({ customerId, customerName, onPick }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState(null);
+  const [problem, setProblem] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => { setData(null); setOpen(false); setProblem(''); }, [customerId]);
+  const load = () => {
+    setOpen(true); setProblem('');
+    if (data) return;
+    get(`/api/warranty/customer-devices?customer=${encodeURIComponent(customerId)}`).then(setData).catch((e) => setProblem(e.message));
+  };
+  const list = (data?.devices || []).filter((d) => !q.trim() || `${d.serial} ${d.item_name} ${d.sku} ${d.invoice_no}`.toLowerCase().includes(q.trim().toLowerCase()));
+  return (
+    <div style={{ marginBottom: 12 }}>
+      {!open ? <button type="button" className="btn ghost small" onClick={load}><Icon name="list" size={16} /> Pick from {customerName || 'this customer'}'s purchases (Zoho)</button> : (
+        <div className="cfgpanel small" style={{ marginTop: 0 }}>
+          <div className="spread"><b>Bought by {customerName} (from Zoho invoices)</b><button type="button" className="iconbtn" aria-label="Close" onClick={() => setOpen(false)}><Icon name="x" size={16} /></button></div>
+          {problem && <div className="err-text">{problem}</div>}
+          {!data && !problem && <div className="muted">Reading this customer's invoices from Zoho…</div>}
+          {data && !data.zohoFound && <div className="warn-text">This customer was not found in Zoho Books by name. Choose the customer with “Or find the customer in Zoho Books” so the names match.</div>}
+          {data && data.devices.length > 0 && <>
+            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by serial, model or invoice" aria-label="Filter purchases" style={{ margin: '6px 0', maxWidth: 320 }} />
+            <div className="tablewrap"><table className="data">
+              <thead><tr><th>Serial</th><th>Item</th><th>Invoice</th><th>Date</th><th /></tr></thead>
+              <tbody>{list.map((d) => <tr key={d.serial}><td className="mono">{d.serial}</td><td>{d.item_name}</td><td className="mono">{d.invoice_no}</td><td>{d.invoice_date ? `${d.invoice_date.slice(8, 10)}/${d.invoice_date.slice(5, 7)}/${d.invoice_date.slice(0, 4)}` : ''}</td>
+                <td><button type="button" className="btn primary small" onClick={() => { onPick(d); setOpen(false); }}>Use</button></td></tr>)}</tbody>
+            </table></div>
+          </>}
+          {data && data.zohoFound && !data.devices.length && <div className="muted">No serial-numbered items on this customer's invoices in the last 3 years.</div>}
+        </div>
+      )}
     </div>
   );
 }

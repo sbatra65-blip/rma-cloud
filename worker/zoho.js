@@ -269,6 +269,11 @@ export class Zoho {
         .map((l) => ({ name: first(l.name, l.item_name) || '', sku: str(l.sku), itemId: str(l.item_id), serials: l.serial_numbers.map((x) => String(x).trim()).filter(Boolean) })),
     };
   }
+  // A customer's invoices (newest first), ids only.
+  async invoicesForCustomer(customerId, { dateStart } = {}) {
+    const d = await this.call('GET', 'invoices', { query: { customer_id: customerId, date_start: dateStart, sort_column: 'date', sort_order: 'D', per_page: 200 } });
+    return (d.invoices || []).filter((i) => !['void', 'draft'].includes(String(i.status))).map((i) => ({ id: str(i.invoice_id), number: str(i.invoice_number), date: str(i.date) }));
+  }
   async invoiceIdByNumber(number) {
     const list = await this.call('GET', 'invoices', { query: { invoice_number: number } });
     const hit = (list.invoices || []).find((i) => String(i.invoice_number).toUpperCase() === String(number).toUpperCase());

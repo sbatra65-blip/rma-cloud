@@ -60,7 +60,8 @@ http.createServer((req, res) => {
   }
   if (u.pathname === '/books/v3/invoices') {
     const start = u.searchParams.get('date_start') || '0000';
-    const list = INVOICES.filter((i) => i.date >= start && !i.hidden).map((i) => ({ invoice_id: i.invoice_id, invoice_number: i.invoice_number, date: i.date, status: 'paid' }));
+    const cid = u.searchParams.get('customer_id');
+    const list = INVOICES.filter((i) => i.date >= start && (cid ? i.customer_id === cid : !i.hidden)).map((i) => ({ invoice_id: i.invoice_id, invoice_number: i.invoice_number, date: i.date, status: 'paid' }));
     return send(200, { code: 0, invoices: list, page_context: { has_more_page: false } });
   }
   { const mm = u.pathname.match(/^\/books\/v3\/invoices\/(\d+)$/);
