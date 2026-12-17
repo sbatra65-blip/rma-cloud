@@ -1085,3 +1085,9 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 .cmdkv { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 16px; margin: 0 0 6px; }
 .cmdkv dt { font-size: 12px; color: var(--muted); }
 .cmdkv dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Settings / Automations / Activity section tabs */
+.settabs { position: sticky; top: 0; z-index: 5; }
+.settabs button.on, .settabs button[aria-current='page'] { background: var(--ink-2); color: #fff; }
+.settabs a { flex: 1; text-align: center; padding: 8px 12px; border-radius: 10px; font-weight: 600; color: var(--muted); white-space: nowrap; font-size: 0.9rem; text-decoration: none; }
+.settabs a:hover { background: var(--mist); color: var(--ink); }

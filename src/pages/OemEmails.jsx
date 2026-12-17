@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { get, post } from '../api.js';
 import { Icon, Link, useToast } from '../ui.jsx';
 
-export default function OemEmails() {
+export default function OemEmails({ embedded = false }) {
   const toast = useToast();
   const [rows, setRows] = useState(null);
   const [cfg, setCfg] = useState(null);
@@ -33,8 +33,9 @@ export default function OemEmails() {
   const L = cfg?.last;
   return (
     <>
-      <div className="page-head"><div><h1>OEM emails</h1><p className="muted">Case emails from the OEM, read every hour 10 am – 6 pm (Mon–Sat). Matching RMAs get the OEM RMA number, courier and expected date.</p></div></div>
-      <section className="panel">
+      {!embedded && <div className="page-head"><div><h1>OEM emails</h1><p className="muted">Case emails from the OEM, read every hour 10 am – 6 pm (Mon–Sat). Matching RMAs get the OEM RMA number, courier and expected date.</p></div></div>}
+      <section className="panel" id="oem">
+        {embedded && <h2>OEM case emails</h2>}
         <div className="spread">
           <div className="small muted">{L ? <>Last check {new Date(L.at).toLocaleString('en-IN')}: {L.read} new email{L.read === 1 ? '' : 's'}, {L.updated} RMA update{L.updated === 1 ? '' : 's'}.{L.problems?.length ? <span className="warn-text"> {L.problems.join(' ')}</span> : null}</> : 'Not checked yet.'}</div>
           <button type="button" className="btn ghost small" disabled={busy === 'check'} onClick={check}><Icon name="mail" size={16} /> {busy === 'check' ? 'Reading…' : 'Check now'}</button>

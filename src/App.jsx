@@ -11,6 +11,8 @@ import RmaDetail from './pages/RmaDetail.jsx';
 import Batches from './pages/Batches.jsx';
 import Reminders from './pages/Reminders.jsx';
 import OemEmails from './pages/OemEmails.jsx';
+import Automations from './pages/Automations.jsx';
+import Activity from './pages/Activity.jsx';
 import Reports from './pages/Reports.jsx';
 import Import from './pages/Import.jsx';
 import Masters from './pages/Masters.jsx';
@@ -142,6 +144,8 @@ function Shell() {
   else if (has('carepack') && (m = route.match(/^\/care-packs\/(\d+)$/))) page = <CarePackDetail {...common} id={m[1]} key={`cp${m[1]}`} />;
   else if (route === '/reminders') page = <Reminders {...common} />;
   else if (route === '/oem-emails') page = <OemEmails {...common} />;
+  else if (route === '/automations' && can.admin(user)) page = <Automations {...common} />;
+  else if (route === '/activity' && can.admin(user)) page = <Activity {...common} />;
   else if (route === '/reports' && has('reports')) page = <Reports {...common} />;
   else if (route === '/import' && can.manage(user) && has('import')) page = <Import {...common} />;
   else if (route === '/devices') page = <DeviceHistory {...common} key="devices" />;
@@ -172,6 +176,8 @@ function Shell() {
     can.admin(user) && { group: 'Admin' },
     can.admin(user) && { to: '/users', icon: 'users', label: 'Users & security' },
     can.admin(user) && { to: '/settings', icon: 'gear', label: 'Company settings' },
+    can.admin(user) && { to: '/automations', icon: 'refresh', label: 'Automations' },
+    can.admin(user) && { to: '/activity', icon: 'history', label: 'Activity' },
     can.admin(user) && { to: '/billing', icon: 'card', label: 'Plan & billing' },
   ].filter(Boolean);
   const current = (to) => (to === '/' ? route === '/' : route === to || (route.startsWith(to + '/') && route !== '/rma/new' && route !== '/rma/bulk'));
@@ -251,6 +257,8 @@ function More({ user, boot, onLogout }) {
     can.manage(user) && has('import') && ['/import', 'upload', 'Import', 'Bring in RMAs and customers from Excel'],
     can.admin(user) && ['/users', 'users', 'Users & security', 'Logins, roles, sessions, login history'],
     can.admin(user) && ['/settings', 'gear', 'Company settings', 'Company details, OEM email, Excel template, care packs, Zoho Books'],
+    can.admin(user) && ['/automations', 'refresh', 'Automations', 'OEM case emails, standard warranty, voice commands, Zoho write-back, bulk photos'],
+    can.admin(user) && ['/activity', 'history', 'Activity', 'OEM emails read, emails sent, automatic jobs, copies of your data'],
     can.admin(user) && ['/billing', 'card', 'Plan & billing', 'Buy or renew your plan online, payments'],
     ['/profile', 'user', 'My profile', 'Password, recovery codes'],
   ].filter(Boolean);

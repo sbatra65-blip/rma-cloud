@@ -6,7 +6,14 @@ import { buildBackupZip } from '../backupZip.js';
 const TOKENS = ['INTERNAL_TICKET', 'CUSTOMER', 'PRINTER_MODEL', 'PRINTER_SERIAL', 'FAULTY_PART', 'FAULTY_PART_SERIAL', 'PART_CODE', 'FAULT_DESCRIPTION',
   'TPH_MILAGE', 'PRINTER_MILAGE', 'FW_VERSION', 'OEM_RMA', 'PO_NUMBER', 'INVOICE_NUMBER', 'INVOICE_DATE', 'OEM_INVOICE_NUMBER', 'OEM_INVOICE_DATE', 'EXCEL_FILE_STEM', 'COMPANY_NAME', 'COMPANY_EMAIL', 'COMPANY_PHONE'];
 
+const TABS = [['general', 'General'], ['emails', 'Emails'], ['reminders', 'Reminders'], ['zoho', 'Zoho & care packs'], ['backup', 'Backup & privacy']];
+// Which tab a form field lives on, so a save error opens the right tab.
+const TAB_OF = (k) => (/^oem_rma_email|^oem_photo/.test(k) ? 'emails'
+  : /^(staff_|oem_chase|reminder_|awaiting_)/.test(k) ? 'reminders' : /^backup_/.test(k) ? 'backup' : 'general');
+
 export default function Settings({ user, boot, reloadBoot, onUserChange }) {
+  const [tab, setTabState] = useState(() => { const h = (location.hash || '').slice(1); return TABS.some(([k]) => k === h) ? h : (['privacy', 'backups'].includes(h) ? 'backup' : /^(oem|mail)/.test(h) ? 'emails' : 'general'); });
+  const setTab = (k) => { setTabState(k); try { history.replaceState(null, '', `#${k}`); } catch { /* ignore */ } };
   const toast = useToast();
   const s0 = boot.settings;
   const [f, setF] = useState({
@@ -39,6 +46,7 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
       toast('Settings saved');
     } catch (err) {
       setErrors({ form: Object.keys(err.fields || {}).length ? 'Please fix the highlighted fields' : err.message, ...(err.fields || {}) });
+      { const ks = Object.keys(err.fields || {}); if (ks.length && !ks.some((k) => TAB_OF(k) === tab)) setTab(TAB_OF(ks[0])); }
     } finally {
       setBusy('');
     }
@@ -87,9 +95,13 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
   return (
     <>
     <form onSubmit={save} noValidate>
-      <div className="page-head"><div><h1>Company settings</h1><p className="muted">Only for {user.company.name}. Other companies have their own settings.</p></div></div>
+      <div className="page-head"><div><h1>Company settings</h1><p className="muted">Only for {user.company.name}. Other companies have their own settings. Automations and activity logs have their own pages in the menu.</p></div></div>
+      <nav className="tabs settabs" aria-label="Settings sections">{TABS.map(([k, l]) => <button key={k} type="button" className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>{l}</button>)}</nav>
       {errors.form && <div className="formerror" style={{ marginBottom: 14 }}>{errors.form}</div>}
+      {Object.keys(errors).some((k) => k !== 'form' && TAB_OF(k) !== tab) && <div className="formerror" style={{ marginBottom: 14 }}>
+        Please check: {[...new Set(Object.keys(errors).filter((k) => k !== 'form').map(TAB_OF))].map((t) => <button key={t} type="button" className="linkbtn" onClick={() => setTab(t)} style={{ marginRight: 8 }}>{TABS.find(([k]) => k === t)?.[1]}</button>)}</div>}
 
+      <div hidden={tab !== 'general'}>
       <LogoPanel boot={boot} reloadBoot={reloadBoot} />
 
       <section className="panel">
@@ -107,6 +119,8 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
         </div>
       </section>
 
+      </div>
+      <div hidden={tab !== 'emails'}>
       <section className="panel">
         <h2>Email to the OEM</h2>
         <div className="fields">
@@ -127,6 +141,8 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
         <p className="muted small" style={{ marginTop: 8 }}>Fill-ins: {TOKENS.map((t) => <code key={t} className="mono" style={{ marginRight: 6, whiteSpace: 'nowrap' }}>{`{{${t}}}`}</code>)}</p>
       </section>
 
+      </div>
+      <div hidden={tab !== 'general'}>
       <section className="panel">
         <h2>OEM Excel form</h2>
         <p className="muted small" style={{ marginBottom: 12 }}>The form is copied for each RMA and these marks are filled in: @@PRINTER_MODEL@@, @@PRINTER_SERIAL@@, @@FAULTY_PART@@, @@FAULTY_PART_SERIAL@@, @@PART_CODE@@, @@FAULT_DESCRIPTION@@,
@@ -160,8 +176,10 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
         </div>
       </section>
 
-      <BackupPanel user={user} f={f} set={set} errors={errors} />
+      </div>
+      <div hidden={tab !== 'backup'}><BackupPanel user={user} f={f} set={set} errors={errors} /></div>
 
+      <div hidden={tab !== 'reminders'}>
       <section className="panel" id="reminders">
         <h2>Reminders</h2>
         <p className="muted small">Checked every morning at 9 am. Enter 0 to switch a reminder off.</p>
@@ -189,18 +207,15 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
         </div>
         {pv && <ReminderPreview pv={pv} />}
       </section>
+      </div>
 
-      <div className="savebar"><button className="btn primary" disabled={busy === 'save'}>{busy === 'save' ? 'Saving…' : 'Save settings'}</button></div>
+      <div className="savebar" hidden={tab === 'zoho'}><button className="btn primary" disabled={busy === 'save'}>{busy === 'save' ? 'Saving…' : 'Save settings'}</button></div>
     </form>
-    {user.role === 'Admin' && <MailSenderPanel user={user} />}
-    {user.role === 'Admin' && <AssistPanel />}
-    {user.role === 'Admin' && <OemMailPanel />}
-    {user.role === 'Admin' && <WarrantyPanel />}
-    <BulkPhotosPanel boot={boot} reloadBoot={reloadBoot} />
-    <PrivacyPanel />
-    {user.company.modules?.includes('carepack') && <CarePackSettings s0={s0} reloadBoot={reloadBoot} />}
-    {user.company.modules?.includes('zoho') && <ZohoSettings s0={s0} reloadBoot={reloadBoot} />}
-    <MigrationPanel />
+    {tab === 'emails' && user.role === 'Admin' && <MailSenderPanel user={user} />}
+    {tab === 'backup' && <PrivacyPanel />}
+    {tab === 'zoho' && user.company.modules?.includes('zoho') && <ZohoSettings s0={s0} reloadBoot={reloadBoot} />}
+    {tab === 'zoho' && user.company.modules?.includes('carepack') && <CarePackSettings s0={s0} reloadBoot={reloadBoot} />}
+    {tab === 'backup' && <MigrationPanel />}
     </>
   );
 }
@@ -297,13 +312,13 @@ function ZohoSettings({ s0, reloadBoot }) {
         <button type="button" className="btn ghost small" disabled={!st.connected || busy === 'test'} onClick={() => act('test', () => post('/api/settings/zoho/test'))}>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>
         {(st.connected || st.secret) && <button type="button" className="btn danger small" disabled={busy === 'dis'} onClick={() => { if (confirm('Disconnect Zoho Books for this company? The saved secret and token are deleted.')) act('dis', () => del('/api/settings/zoho')); }}>Disconnect</button>}
       </div>
-      {st.connected && <ZohoWritebackPanel />}
+      {st.connected && <p className="small muted" style={{ marginTop: 10 }}>Writing conversions to Zoho is in <a href="/automations#zoho">Automations</a>.</p>}
     </section>
   );
 }
 
 // Standard warranty from Zoho sales invoices; out of cover blocks new RMAs.
-function WarrantyPanel() {
+export function WarrantyPanel() {
   const toast = useToast();
   const [w, setW] = useState(null);
   const [busy, setBusy] = useState('');
@@ -346,13 +361,11 @@ function WarrantyPanel() {
 }
 
 // OEM case emails → RMA updates (hourly 10 am – 6 pm, Mon–Sat). Mailboxes are only read.
-function OemMailPanel() {
+export function OemMailPanel() {
   const toast = useToast();
   const [c, setC] = useState(null);
   const [pass, setPass] = useState('');
-  const [log, setLog] = useState(null);
   const [busy, setBusy] = useState('');
-  const [pick, setPick] = useState({});
   const load = () => get('/api/settings/oem-mail').then((x) => setC({ ...x, providers: Object.fromEntries((x.oems || []).map((o) => [o.id, o.rma_provider || ''])) })).catch(() => {});
   useEffect(() => { load(); }, []);
   if (!c) return null;
@@ -367,14 +380,7 @@ function OemMailPanel() {
   }
   async function check() {
     setBusy('check');
-    try { const r = await post('/api/oem-mail/check', {}); toast(`Read ${r.read} new email${r.read === 1 ? '' : 's'} · ${r.updated} RMA update${r.updated === 1 ? '' : 's'}${r.problems?.length ? ` · ${r.problems.join(' ')}` : ''}`, !!r.problems?.length); load(); showLog(); }
-    catch (e) { toast(e.message, true); } finally { setBusy(''); }
-  }
-  async function showLog() { try { setLog((await get('/api/oem-mail/log')).rows); } catch (e) { toast(e.message, true); } }
-  async function assign(key) {
-    if (!pick[key]) { toast('Choose the RMA first', true); return; }
-    setBusy(`a${key}`);
-    try { const r = await post('/api/oem-mail/assign', { key, ticketId: pick[key] }); setLog(r.rows); toast('Applied to the chosen RMA'); }
+    try { const r = await post('/api/oem-mail/check', {}); toast(`Read ${r.read} new email${r.read === 1 ? '' : 's'} · ${r.updated} RMA update${r.updated === 1 ? '' : 's'}${r.problems?.length ? ` · ${r.problems.join(' ')}` : ''}`, !!r.problems?.length); load(); }
     catch (e) { toast(e.message, true); } finally { setBusy(''); }
   }
   const L = c.last;
@@ -383,10 +389,10 @@ function OemMailPanel() {
       <div className="spread"><h2>OEM case emails → RMAs</h2><span className={`pill ${c.on ? 'ok' : ''}`}>{c.on ? 'On' : 'Off'}</span></div>
       <p className="muted small">Every hour from 10 am to 6 pm, Monday to Saturday, TrackMyRMA reads new OEM case emails (subject like "T6304_T6EV3422333130_Printhead - Case #: 00774634") and updates the matching RMA:
         the case number becomes the OEM RMA number; "we will arrange by R-Logic" or a courier with AWB makes it <b>Part on the way from OEM</b> with the expected arrival date.
-        Mailboxes are only read — nothing is marked, moved or deleted. Every email read is listed below.</p>
+        Mailboxes are only read — nothing is marked, moved or deleted. Every email read is listed on the <a href="/activity#oem">Activity</a> page.</p>
       <label className="check"><input type="checkbox" checked={c.on} onChange={(e) => setC({ ...c, on: e.target.checked })} /> Read OEM emails every hour (10 am – 6 pm, Mon–Sat)</label>
       <h3 className="subhead">Mailboxes</h3>
-      <label className="check"><input type="checkbox" checked={c.zohoOn} onChange={(e) => setC({ ...c, zohoOn: e.target.checked })} /> The Zoho mailbox connected for Zoho Books (needs the mail permissions in the Zoho scope above)</label>
+      <label className="check"><input type="checkbox" checked={c.zohoOn} onChange={(e) => setC({ ...c, zohoOn: e.target.checked })} /> The Zoho mailbox connected for Zoho Books (needs the mail permissions in the Zoho scope — Company settings → Zoho & care packs)</label>
       {c.zohoOn && <Field label="Folder to read (plus Inbox)"><input type="text" value={c.zohoFolder} onChange={(e) => setC({ ...c, zohoFolder: e.target.value })} style={{ maxWidth: 260 }} /></Field>}
       <label className="check"><input type="checkbox" checked={c.imapOn} onChange={(e) => setC({ ...c, imapOn: e.target.checked })} /> Another mailbox by IMAP (e.g. jagdish@) — turn IMAP on for it and use an app password</label>
       {c.imapOn && <div className="fields">
@@ -409,28 +415,15 @@ function OemMailPanel() {
       <div className="row" style={{ marginTop: 10 }}>
         <button type="button" className="btn primary small" disabled={busy === 'save'} onClick={save}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
         <button type="button" className="btn ghost small" disabled={busy === 'check'} onClick={check}>{busy === 'check' ? 'Reading…' : 'Check now'}</button>
-        <button type="button" className="btn ghost small" onClick={showLog}>Show email log</button>
+        <a className="btn ghost small" href="/activity#oem">Email log</a>
       </div>
-      {log && <div className="tablewrap" style={{ marginTop: 10 }}><table className="data">
-        <thead><tr><th>Read</th><th>Email</th><th>From</th><th>RMA</th><th>Result</th></tr></thead>
-        <tbody>{log.length ? log.map((r) => <tr key={r.key}><td className="small">{new Date(r.at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
-          <td className="small">{r.subject}</td><td className="small">{r.source}</td>
-          <td>{r.ticket_id ? <a href={`/rma/${r.ticket_id}`} className="mono">{r.ticket_no}</a> : '—'}</td>
-          <td className={`small ${r.result === 'updated' ? 'ok-text' : ['check', 'no match', 'error'].includes(r.result) ? 'warn-text' : 'muted'}`}><b>{r.result}</b> {r.detail}
-            {r.choices?.length > 0 && <div className="row" style={{ marginTop: 6, gap: 6 }}>
-              <select aria-label="Choose the RMA for this email" value={pick[r.key] || ''} onChange={(e) => setPick({ ...pick, [r.key]: e.target.value })} style={{ maxWidth: 360 }}>
-                <option value="">Choose RMA…</option>
-                {r.choices.map((c) => <option key={c.id} value={c.id}>{c.ticket_no} · {c.faulty_part || 'part'} · {new Date(c.created_at).toLocaleDateString('en-IN')}{c.oem_rma_number ? ` · OEM RMA ${c.oem_rma_number}` : ''}</option>)}
-              </select>
-              <button type="button" className="btn primary small" disabled={busy === `a${r.key}`} onClick={() => assign(r.key)}>{busy === `a${r.key}` ? 'Applying…' : 'Apply'}</button>
-            </div>}</td></tr>)
-          : <tr><td colSpan={5} className="muted">No emails read yet.</td></tr>}</tbody></table></div>}
+
     </section>
   );
 }
 
 // Voice / text commands ("Bolo ya likho") — Claude reads the command; nothing changes without Confirm.
-function AssistPanel() {
+export function AssistPanel() {
   const toast = useToast();
   const [a, setA] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -461,7 +454,7 @@ function AssistPanel() {
 }
 
 // Write conversions to Zoho as inventory adjustments: Off / Test organisation / Live books.
-function ZohoWritebackPanel() {
+export function ZohoWritebackPanel() {
   const toast = useToast();
   const [w, setW] = useState(null);
   const [locs, setLocs] = useState(null);
@@ -683,7 +676,21 @@ function PrivacyPanel() {
             ? <button type="button" className="btn ghost small" disabled={busy} onClick={() => setAccess(0)}>Turn off now</button>
             : <button type="button" className="btn ghost small" disabled={busy || !d} onClick={() => setAccess(24)}>Allow support access for 24 hours</button>}
         </div>
-        <h3 style={{ margin: '6px 0 0' }}>Data activity</h3>
+        <p className="small">The list of every copy made of your data is on the <a href="/activity">Activity</a> page.</p>
+        <p className="small"><a href="/privacy" target="_blank" rel="noopener">Privacy policy</a> · <a href="/terms" target="_blank" rel="noopener">Terms of service</a></p>
+      </div>
+    </section>
+  );
+}
+
+// Every copy made of the company's data (backups, offsite copies, support downloads). Shown on the Activity page.
+export function DataActivity() {
+  const [d, setD] = useState(null);
+  useEffect(() => { get('/api/privacy').then(setD).catch(() => setD({ items: [] })); }, []);
+  return (
+    <section className="panel" id="data">
+      <h2>Data activity</h2>
+      <div className="stack">
         <p className="small muted" style={{ marginTop: -6 }}>Every copy made of your data: your backups, the nightly encrypted backup, and any download by TrackMyRMA support.</p>
         {!d ? <p className="muted small">Loading…</p> : !d.items.length ? <p className="muted small">Nothing yet.</p> : (
           <div className="tablewrap"><table className="data">
@@ -703,14 +710,13 @@ function PrivacyPanel() {
             </tbody>
           </table></div>
         )}
-        <p className="small"><a href="/privacy" target="_blank" rel="noopener">Privacy policy</a> · <a href="/terms" target="_blank" rel="noopener">Terms of service</a></p>
       </div>
     </section>
   );
 }
 
 // Switch for "Bulk RMA from photos" (zips → draft RMAs). Off hides the screens; drafts already made are kept.
-function BulkPhotosPanel({ boot, reloadBoot }) {
+export function BulkPhotosPanel({ boot, reloadBoot }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const on = boot.settings?.bulk_photos !== false;
@@ -765,7 +771,7 @@ const MAIL_PROVIDERS = [
   { id: 'other', label: 'Other provider', host: '', port: 465, security: 'ssl', help: 'Ask your email provider for the "outgoing (SMTP) server", port and login. Port 465 uses SSL, port 587 uses STARTTLS.' },
 ];
 
-function MailSenderPanel({ user }) {
+export function MailSenderPanel({ user }) {
   const toast = useToast();
   const [data, reload, error] = useLoad(() => get('/api/settings/mail-sender'));
   const [f, setF] = useState(null);
