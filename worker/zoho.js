@@ -275,7 +275,7 @@ export class Zoho {
     return hit ? str(hit.invoice_id) : null;
   }
   async customerSearch(text) {
-    const d = await this.call('GET', 'contacts', { query: { contact_type: 'customer', search_text: text, per_page: 20, status: 'active' } });
+    const d = await this.call('GET', 'contacts', { query: { contact_type: 'customer', search_text: text, per_page: 20, filter_by: 'Status.Active' } });
     return (d.contacts || []).map((c) => ({ id: str(c.contact_id), name: str(c.contact_name) || str(c.company_name), company: str(c.company_name), email: str(c.email), phone: str(c.mobile) || str(c.phone) }));
   }
   async customerGet(id) {

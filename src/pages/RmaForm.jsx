@@ -158,7 +158,8 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
   }, [f.printer_sn]);
 
   // Standard warranty (when turned on): no care pack → the sales invoice in Zoho decides the cover.
-  const wrOn = !!boot.settings?.warranty_on && !editing;
+  const wrOn = !editing && (!!boot.settings?.warranty_on || !!boot.settings?.zoho_connected);
+  const wrEnforced = !!boot.settings?.warranty_on;
   const p0 = parts[0] || {};
   const wrKey = JSON.stringify([f.printer_sn, p0.faulty_part, p0.tph_mileage, f.printer_mileage, damage, f.printer_model, cover === false]);
   const checkWarranty = (inv) => {
@@ -472,7 +473,7 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
           <Field label="Delivery to user date" error={errors.delivery_to_user_date}><input type="date" max={todayISO()} value={f.delivery_to_user_date} onChange={set('delivery_to_user_date')} /></Field>
         </div>
         <CoverNote cover={cover} />
-        {wrOn && cover === false && f.printer_sn.trim().length >= 4 && <WarrantyBox wr={wr} inv={wrInv} setInv={setWrInv} onCheck={() => checkWarranty(wrInv)} damage={damage} setDamage={setDamage}
+        {wrOn && cover === false && f.printer_sn.trim().length >= 4 && <WarrantyBox enforced={wrEnforced} wr={wr} inv={wrInv} setInv={setWrInv} onCheck={() => checkWarranty(wrInv)} damage={damage} setDamage={setDamage}
           bluebird={!!wr?.cover?.bluebird || /blue\s*bird|bluebird|EF\d{3}|VF\d{3}|S\d{2}/i.test(f.printer_model || '')}
           customerSet={!!f.customer_id} onUseCustomer={async () => {
             try {
@@ -779,9 +780,10 @@ function ZohoCustomerFind({ onPick }) {
   const [q, setQ] = useState('');
   const [list, setList] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
   useEffect(() => {
-    if (q.trim().length < 2) { setList(null); return undefined; }
-    const t = setTimeout(() => { setBusy(true); get(`/api/zoho/customers?q=${encodeURIComponent(q.trim())}`).then((r) => setList(r.customers)).catch(() => setList([])).finally(() => setBusy(false)); }, 350);
+    if (q.trim().length < 2) { setList(null); setProblem(''); return undefined; }
+    const t = setTimeout(() => { setBusy(true); setProblem(''); get(`/api/zoho/customers?q=${encodeURIComponent(q.trim())}`).then((r) => setList(r.customers)).catch((e) => { setList(null); setProblem(e.message); }).finally(() => setBusy(false)); }, 350);
     return () => clearTimeout(t);
   }, [q]);
   return (
@@ -793,25 +795,26 @@ function ZohoCustomerFind({ onPick }) {
             <span>{c.name}</span>{(c.company && c.company !== c.name) || c.phone ? <small>{[c.company !== c.name ? c.company : null, c.phone].filter(Boolean).join(' · ')}</small> : null}</button></li>))
           : <li><button type="button" disabled><span>No customer found in Zoho</span></button></li>}</ul>}
       </div>
+      {problem && <div className="err-text small" style={{ marginTop: 4 }}>{problem}</div>}
     </Field>
   );
 }
 
 // Standard warranty result for a serial without a care pack.
-function WarrantyBox({ wr, inv, setInv, onCheck, damage, setDamage, bluebird, customerSet, onUseCustomer }) {
+function WarrantyBox({ enforced, wr, inv, setInv, onCheck, damage, setDamage, bluebird, customerSet, onUseCustomer }) {
   const d = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
   return (
     <div className={`cfgpanel small ${wr?.found ? (wr.cover.ok ? 'ok' : 'bad') : ''}`} style={{ marginTop: 10 }}>
       {!wr && <span className="muted">Checking the standard warranty…</span>}
       {wr?.found && <>
-        <div><b>{wr.cover.ok ? `Standard warranty till ${d(wr.cover.end)}` : 'Out of standard warranty — the RMA cannot be raised'}</b></div>
+        <div><b>{wr.cover.ok ? `Standard warranty till ${d(wr.cover.end)}` : enforced ? 'Out of standard warranty — the RMA cannot be raised' : 'Out of standard warranty (checking is off, so the RMA is not blocked)'}</b></div>
         <div>Sold on invoice <b className="mono">{wr.sale.invoice_no}</b> dated {d(wr.sale.invoice_date)} to {wr.sale.customer_name}{wr.sale.item_name ? ` · ${wr.sale.item_name}` : ''}</div>
         <div className="muted">{wr.cover.rule}</div>
         {wr.cover.reasons.map((r, i) => <div key={i} className="err-text">{r}</div>)}
         {!customerSet && wr.sale.customer_name && <button type="button" className="btn ghost small" style={{ marginTop: 6 }} onClick={onUseCustomer}>Use customer {wr.sale.customer_name}</button>}
       </>}
       {wr && !wr.found && <>
-        <div><b>Not found in the sales invoices TrackMyRMA has read from Zoho.</b> Enter the sales invoice number to check the warranty.</div>
+        <div><b>Not found in the sales invoices TrackMyRMA has read from Zoho.</b> Enter the sales invoice number to find the sale{enforced ? ' and check the warranty' : ''}.</div>
         {wr.problem && <div className="err-text">{wr.problem}</div>}
         <div className="row" style={{ marginTop: 6, gap: 6 }}>
           <input type="text" value={inv} onChange={(e) => setInv(e.target.value.toUpperCase())} placeholder="e.g. IS-GST-2627-0599" aria-label="Sales invoice number" style={{ maxWidth: 220 }} />
