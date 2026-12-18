@@ -340,7 +340,7 @@ export function WarrantyPanel() {
     <section className="panel">
       <div className="spread"><h2>Standard warranty</h2><span className={`pill ${w.on ? 'ok' : ''}`}>{w.on ? 'On' : 'Off'}</span></div>
       <p className="muted small">For devices without a care pack, the sales invoice in Zoho Books (serial numbers on the invoice line) gives the warranty. A new RMA is <b>blocked</b> when the device is out of warranty.
-        Sales invoices are read from Zoho every hour (10 am – 6 pm, Mon–Sat), about 150 at a time, starting with the last 13 months.</p>
+        Sales invoices are read from Zoho once a day at 8 am (up to 600 a day), starting with the last 13 months. “Read invoices now” reads 150 at once.</p>
       <div className="fields">
         {num('printerMonths', 'Printers: months from invoice')}
         {num('headMonths', 'Print head: months', 'whichever is earlier with km')}

@@ -851,14 +851,14 @@ function PurchasesPicker({ customerId, customerName, onPick }) {
   const list = (data?.devices || []).filter((d) => !q.trim() || `${d.serial} ${d.item_name} ${d.sku} ${d.invoice_no}`.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <div style={{ marginBottom: 12 }}>
-      {!open ? <button type="button" className="btn ghost small" onClick={load}><Icon name="list" size={16} /> Pick from {customerName || 'this customer'}'s purchases (Zoho)</button> : (
+      {!open ? <button type="button" className="btn ghost small" onClick={load}><Icon name="list" size={16} /> Pick from printers sold to {customerName || 'this customer'} (Zoho sales)</button> : (
         <div className="cfgpanel small" style={{ marginTop: 0 }}>
           <div className="spread"><b>Bought by {customerName} (from Zoho invoices)</b><button type="button" className="iconbtn" aria-label="Close" onClick={() => setOpen(false)}><Icon name="x" size={16} /></button></div>
           {problem && <div className="err-text">{problem}</div>}
           {!data && !problem && <div className="muted">Reading this customer's invoices from Zoho…</div>}
           {data && !data.zohoFound && <div className="warn-text">This customer was not found in Zoho Books by name. Choose the customer with “Or find the customer in Zoho Books” so the names match.</div>}
           {data && data.devices.length > 0 && <>
-            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by serial, model or invoice" aria-label="Filter purchases" style={{ margin: '6px 0', maxWidth: 320 }} />
+            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by serial, model or invoice" aria-label="Filter printers sold" style={{ margin: '6px 0', maxWidth: 320 }} />
             <div className="tablewrap"><table className="data">
               <thead><tr><th>Serial</th><th>Item</th><th>Invoice</th><th>Date</th><th /></tr></thead>
               <tbody>{list.map((d) => <tr key={d.serial}><td className="mono">{d.serial}</td><td>{d.item_name}</td><td className="mono">{d.invoice_no}</td><td>{d.invoice_date ? `${d.invoice_date.slice(8, 10)}/${d.invoice_date.slice(5, 7)}/${d.invoice_date.slice(0, 4)}` : ''}</td>

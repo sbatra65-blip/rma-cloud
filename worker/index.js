@@ -1181,6 +1181,7 @@ async function sendBackup(env, user, appUrl, to, how) {
 
 const DAILY_CRON = '30 3 * * *';
 const MAIL_CRON = '30 4-12 * * 1-6'; // every hour 10 am – 6 pm IST, Monday to Saturday
+const INVOICE_CRON = '30 2 * * *'; // 8 am IST every day: read new sales invoices for the standard warranty
 
 async function runBackups(env, appUrl) {
   const companies = await dcall(env, 'reminderRecipients', {});
@@ -1665,10 +1666,18 @@ async function runOemMail(env) {
   for (const c of companies) {
     const sys = { userId: null, name: 'System', role: 'System', companyId: c.companyId, companyName: c.name, ticketPrefix: c.ticketPrefix };
     try {
-      try { await ccall(env, sys, 'wrScheduled', {}); } catch (e) { console.error('warranty sync', c.code, e); }
       const r = await ccall(env, sys, 'oemMailRun', {});
       if (r?.updated) await flushCustomerNotices(env, sys, new URL(appUrl));
     } catch (e) { console.error('oem mail', c.code, e); }
+  }
+}
+
+// Daily 8 am IST: read new Zoho sales invoices into the warranty register (before the working day starts).
+async function runInvoiceRead(env) {
+  const companies = await dcall(env, 'reminderRecipients', {});
+  for (const c of companies) {
+    const sys = { userId: null, name: 'System', role: 'System', companyId: c.companyId, companyName: c.name, ticketPrefix: c.ticketPrefix };
+    try { await ccall(env, sys, 'wrScheduled', {}); } catch (e) { console.error('warranty sync', c.code, e); }
   }
 }
 
@@ -1752,6 +1761,7 @@ export default {
     ctx.waitUntil((async () => {
       // 02:00-05:00 IST: offsite backup runs; 09:00 IST: reminders and emailed backups.
       if (event.cron === MAIL_CRON) return void (await runOemMail(env));
+      if (event.cron === INVOICE_CRON) return void (await runInvoiceRead(env));
       if (event.cron && event.cron !== DAILY_CRON) return void (await runOffsite(env, { how: 'scheduled' }));
       const appUrl = env.APP_URL || (await dcall(env, 'appUrl', {})) || 'https://rma-cloud.workers.dev';
       await runReminders(env, appUrl);

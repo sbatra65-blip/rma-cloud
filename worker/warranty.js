@@ -106,9 +106,10 @@ export const warrantyMethods = {
   },
 
   // Fills the register from Zoho Books invoices: up to `max` new invoices per run (Zoho limits daily API calls).
-  async wrSync({ max = 150, force = false, user = null } = {}) {
+  async wrSync({ max = 150, force = false, user = null, paceMs = 0 } = {}) {
     const cfg = this.wrCfg();
-    if (!cfg.on && !force) return { skipped: 'off' };
+    // The daily read also runs while the check is Off once an Admin has started reading (so the register is ready before it is turned on).
+    if (!cfg.on && !cfg.last && !force) return { skipped: 'off' };
     if (this.env.ZOHO_DEV_BASE) useZohoDev(this.env.ZOHO_DEV_BASE);
     const z = await this.zoho();
     const start = cfg.syncedTo ? new Date(Date.parse(`${cfg.syncedTo}T00:00:00Z`) - 7 * 86400000).toISOString().slice(0, 10)
@@ -119,6 +120,7 @@ export const warrantyMethods = {
       for (const i of invoices) {
         if (this.one('SELECT 1 AS x FROM sales_invoices_seen WHERE invoice_id = ?', i.id)) { lastDate = i.date > (lastDate || '') ? i.date : lastDate; continue; }
         if (done >= max) { finished = false; break outer; }
+        if (paceMs && done) await new Promise((x) => setTimeout(x, paceMs)); // stays under Zoho's 100 calls a minute
         const inv = await z.invoiceSerials(i.id);
         done++;
         if (inv) serials += this.wrStore(inv);
@@ -133,7 +135,8 @@ export const warrantyMethods = {
     this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('warranty:last', ?)", JSON.stringify(last));
     return { ...last, register: this.wrCfg().register };
   },
-  async wrScheduled() { return this.wrSync({ max: 150 }); },
+  // Daily at 8 am IST, before work starts: up to 600 invoices, paced for Zoho's limits (about 7 minutes at most).
+  async wrScheduled() { return this.wrSync({ max: 600, paceMs: 700 }); },
   async wrSyncNow(user) { return this.wrSync({ force: true, user, max: 150 }); },
 
   // For the RMA form: what cover this serial has. invoiceNo: look up that invoice in Zoho if the serial is not in the register yet.
