@@ -1,4 +1,5 @@
 // API router. Static PWA files are served by Cloudflare's asset handler; only /api/* reaches here.
+import { digestGreeting } from './digest.js';
 import { assistInterpret, assistTranscribe } from './assistai.js';
 import { readConfigPhoto, serialMatches } from './configread.js';
 import { Directory, ROLES, MODULES } from './directory.js';
@@ -968,8 +969,17 @@ async function handle(request, env, ctx) {
   // Delivery challans → RMAs, and undo of automatic changes
   if (path === '/api/oem-mail/dc-read' && method === 'POST') {
     const b = await body(request);
-    const r = await ccall(env, user, 'dcReadNow', { dc: b.dc || null, days: b.days });
-    ctx.waitUntil(flushCustomerNotices(env, user, url));
+    const r = await ccall(env, user, 'dcReadNow', { dc: b.dc || null, days: b.days, preview: !!b.preview });
+    if (!b.preview) ctx.waitUntil(flushCustomerNotices(env, user, url));
+    return respond(r);
+  }
+  if (path === '/api/settings/dc-read' && method === 'GET') return respond(await ccall(env, user, 'dcReadSettings', {}));
+  if (path === '/api/settings/dc-read' && method === 'PUT') return respond(await ccall(env, user, 'dcReadSave', await body(request)));
+  if (path === '/api/settings/digest' && method === 'GET') return respond(await ccall(env, user, 'digestSettings', {}));
+  if (path === '/api/settings/digest' && method === 'PUT') return respond(await ccall(env, user, 'digestSave', await body(request)));
+  if (path === '/api/settings/digest/test' && method === 'POST') {
+    await ccall(env, user, 'digestSettings', {}); // Admin check
+    const r = await sendDigest(env, { companyId: user.companyId, name: user.companyName, ticketPrefix: user.ticketPrefix, code: '' }, { force: true });
     return respond(r);
   }
   if (path === '/api/auto-changes' && method === 'GET') return respond(await ccall(env, user, 'autoChangeList', { limit: url.searchParams.get('limit') }));
@@ -1697,7 +1707,7 @@ async function runDcRead(env) {
       const r = await ccall(env, sys, 'dcReadRun', {});
       if (r?.skipped) continue;
       await mailDcSummary(env, c, r);
-    } catch (e) { console.error('dc read', c.code, e); }
+    } catch (e) { console.error('dc read', c.code, e); await ccall(env, sys, 'jobFailed', { job: 'dc', error: e.message }).catch(() => {}); }
   }
 }
 function dcSummaryMail(companyName, r, todayIso) {
@@ -1726,7 +1736,28 @@ async function runInvoiceRead(env) {
   const companies = await dcall(env, 'reminderRecipients', {});
   for (const c of companies) {
     const sys = { userId: null, name: 'System', role: 'System', companyId: c.companyId, companyName: c.name, ticketPrefix: c.ticketPrefix };
-    try { await ccall(env, sys, 'wrScheduled', {}); } catch (e) { console.error('warranty sync', c.code, e); }
+    try { await ccall(env, sys, 'wrScheduled', {}); } catch (e) { console.error('warranty sync', c.code, e); await ccall(env, sys, 'jobFailed', { job: 'invoices', error: e.message }).catch(() => {}); }
+  }
+}
+
+// Daily 9 am IST: the automation report to each company's chosen addresses (one email each, "Hi <name>,").
+async function sendDigest(env, c, { force = false } = {}) {
+  const sys = { userId: null, name: 'System', role: 'System', companyId: c.companyId, companyName: c.name, ticketPrefix: c.ticketPrefix };
+  const d = await ccall(env, sys, 'digestBuild', { companyName: c.name, force });
+  if (!d || !d.to.length) return { sent: 0, skipped: true };
+  let sent = 0; const errors = [];
+  for (const to of d.to) {
+    const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222"><p>${htmlEsc(digestGreeting(to))}</p><p>Greetings!!</p>${d.body}</div>`;
+    const r = await companyMail(env, c.companyId, { to, subject: d.subject, html }, { companyName: c.name });
+    if (r?.ok) sent++; else errors.push(`${to}: ${r?.error || 'not sent'}`);
+  }
+  await ccall(env, sys, 'digestSent', { ok: !errors.length, error: errors.join('; ') || null }).catch(() => {});
+  return { sent, errors };
+}
+async function runDigest(env) {
+  const companies = await dcall(env, 'reminderRecipients', {});
+  for (const c of companies) {
+    try { await sendDigest(env, c); } catch (e) { console.error('daily report', c.code, e); }
   }
 }
 
@@ -1830,6 +1861,7 @@ export default {
       await runReminders(env, appUrl);
       await runBackups(env, appUrl);
       if (new Date(Date.now() + 5.5 * 3600e3).getUTCDate() === 1) await runMonthlySummary(env);
+      await runDigest(env);
     })());
   },
 };

@@ -4,6 +4,7 @@ import { get } from '../api.js';
 import { fmtMs } from '../ui.jsx';
 import { DataActivity } from './Settings.jsx';
 import OemEmails from './OemEmails.jsx';
+import { AutoChanges } from './DcRead.jsx';
 
 function Checks() {
   const [d, setD] = useState({});
@@ -35,9 +36,10 @@ export default function Activity() {
   return (
     <>
       <div className="page-head"><div><h1>Activity</h1><p className="muted">What happened: OEM emails read, emails sent, automatic jobs and every copy made of your data.</p></div></div>
-      <nav className="tabs settabs" aria-label="Activity">{[['checks', 'Emails & jobs'], ['oem', 'OEM case emails'], ['data', 'Data activity']].map(([k, l]) => <a key={k} href={`#${k}`} onClick={(e) => { e.preventDefault(); document.getElementById(k)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>{l}</a>)}</nav>
+      <nav className="tabs settabs" aria-label="Activity">{[['checks', 'Emails & jobs'], ['oem', 'OEM case emails'], ['auto', 'Automatic changes'], ['data', 'Data activity']].map(([k, l]) => <a key={k} href={`#${k}`} onClick={(e) => { e.preventDefault(); document.getElementById(k)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>{l}</a>)}</nav>
       <Checks />
       <OemEmails embedded />
+      <AutoChanges admin />
       <DataActivity />
     </>
   );

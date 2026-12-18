@@ -1263,6 +1263,46 @@ console.log('OEM case emails');
     ok(r.data.oem_mail === true, 'menu shows OEM emails while reading is on', JSON.stringify(r.data).slice(0, 100));
     r = await owner('PUT', '/api/settings/oem-mail', { on: false, zohoOn: true, zohoFolder: 'RMA Emails', imapOn: false, imap: { host: 'imappro.zoho.com', user: 'jagdish@demo.example', folder: 'INBOX' }, daysIndia: 6, daysAbroad: '' });
     ok(r.data.on === false, 'turned off again');
+    // Delivery challans → RMAs (off by default; preview changes nothing; undo)
+    r = await owner('GET', '/api/settings/dc-read');
+    ok(r.status === 200 && r.data.on === false, 'challan reading is off by default', JSON.stringify(r.data));
+    r = await owner('PUT', '/api/settings/dc-read', { on: false, notifyTo: 'not-an-email' });
+    ok(r.status === 422, 'bad notify address refused');
+    await fetch(`${BASE}/__scheduled?cron=0+3+*+*+*`); await new Promise((x) => setTimeout(x, 1200));
+    ok((await owner('GET', `/api/rma/${t1.id}`)).data.ticket.status === 'OEM_PART_SHIPPED', 'switched off: the 8:30 run changes nothing');
+    r = await owner('POST', '/api/oem-mail/dc-read', { preview: true, days: 10 });
+    const pv = r.data;
+    ok(r.status === 200 && pv.preview && pv.rows.some((x) => x.caseNo === '774634' && x.result === 'closed') && pv.rows.some((x) => x.caseNo === '770681'),
+      'preview: both RMA numbers on the DC found; the one with the new head would close', JSON.stringify(pv).slice(0, 600));
+    ok(pv.rows.some((x) => x.dc === 'DC-TEST-0002' && x.result === 'check') && !pv.rows.some((x) => x.dc === 'DC-TEST-0003'), 'DC without RMA numbers flagged; draft DC ignored');
+    let tt = (await owner('GET', `/api/rma/${t1.id}`)).data.ticket;
+    ok(tt.status === 'OEM_PART_SHIPPED' && !tt.challan_number, 'preview changed nothing', JSON.stringify(tt).slice(0, 200));
+    ok((await owner('GET', '/api/auto-changes')).data.rows.length === 0, 'preview left no undo entries');
+    r = await owner('POST', '/api/oem-mail/dc-read', { days: 10 });
+    tt = (await owner('GET', `/api/rma/${t1.id}`)).data.ticket;
+    ok(r.status === 200 && ['CLOSED', 'CLOSED_RETURNED'].includes(tt.status) && tt.challan_number === 'DC-TEST-0001' && /5TDCTEST1/.test(tt.received_part_sn || '') && /Blue Dart/.test(tt.dispatch_docket || ''),
+      'read now: received with the new head, dispatched on the DC (courier from reference), closed', JSON.stringify(tt).slice(0, 400));
+    r = await owner('GET', '/api/auto-changes');
+    const ac = r.data.rows.find((x) => x.ticket_id === t1.id);
+    ok(ac && !ac.undone_at, 'automatic change listed', JSON.stringify(r.data.rows).slice(0, 300));
+    r = await owner('POST', `/api/auto-changes/${ac.id}/undo`, {});
+    tt = (await owner('GET', `/api/rma/${t1.id}`)).data.ticket;
+    ok(r.status === 200 && tt.status === 'OEM_PART_SHIPPED' && !tt.challan_number, 'undo puts the RMA back', JSON.stringify({ r: r.data, s: tt.status }).slice(0, 300));
+    r = await owner('POST', `/api/auto-changes/${ac.id}/undo`, {});
+    ok(r.status === 409, 'cannot undo twice');
+    // Daily automation report (off by default)
+    await owner('DELETE', '/api/settings/mail-sender');
+    r = await owner('GET', '/api/settings/digest');
+    ok(r.status === 200 && r.data.on === false, 'daily report off by default');
+    r = await owner('PUT', '/api/settings/digest', { on: true, to: '' });
+    ok(r.status === 422, 'report on needs an address');
+    r = await owner('PUT', '/api/settings/digest', { on: true, to: 'sanjay@demo.example, jagdish@demo.example' });
+    ok(r.status === 200 && r.data.to.length === 2, 'report recipients saved', JSON.stringify(r.data));
+    r = await owner('POST', '/api/settings/digest/test', {});
+    ok(r.status === 200 && r.data.sent + (r.data.errors || []).length === 2, 'test report goes to both (sent, or the local mail error shown)', JSON.stringify(r.data));
+    r = await owner('GET', '/api/settings/digest');
+    ok(r.data.last?.at > 0, 'report send recorded', JSON.stringify(r.data.last));
+    await owner('PUT', '/api/settings/digest', { on: false, to: 'sanjay@demo.example, jagdish@demo.example' });
     await owner('DELETE', '/api/settings/mail-sender');
   } finally { zm.kill(); im.kill(); }
 }

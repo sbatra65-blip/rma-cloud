@@ -43,6 +43,24 @@ http.createServer((req, res) => {
   }
   if (u.pathname.startsWith('/__')) { /* test helpers below */ } else if (req.headers.authorization !== 'Zoho-oauthtoken tok') return send(401, { code: 57, message: 'Invalid OAuth token' });
   if (u.pathname.startsWith('/books/v3/organizations/')) return send(200, { code: 0, organization: { name: 'Mock Org' } });
+  // Books: delivery challans (RMA replacements sent to customers)
+  if (u.pathname === '/books/v3/deliverychallans') {
+    const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+    return send(200, { code: 0, deliverychallans: [
+      { deliverychallan_id: 'dc1', deliverychallan_number: 'DC-TEST-0001', date: today, status: 'open', last_modified_time: 't1', customer_name: 'Mock Customer' },
+      { deliverychallan_id: 'dc2', deliverychallan_number: 'DC-TEST-0002', date: today, status: 'open', last_modified_time: 't1', customer_name: 'Mock Customer' },
+      { deliverychallan_id: 'dc3', deliverychallan_number: 'DC-TEST-0003', date: today, status: 'draft', last_modified_time: 't1', customer_name: 'Mock Customer' },
+    ], page_context: { has_more_page: false } });
+  }
+  if (u.pathname.startsWith('/books/v3/deliverychallans/')) {
+    const id = u.pathname.split('/').pop();
+    const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+    const d = { dc1: { line_items: [{ name: 'Spare Part', quantity: 2, description: 'Printronix T6304e S/No. T6EV3422333130\nOld Head S/No. OLDH1\nNew Head S/No.  5TDCTEST1\nRMA No. 00774634' },
+      { name: 'Spare Part', quantity: 1, description: 'TE210 PRINTHEAD RMA No.\n770681' }], reference_number: 'Blue Dart AWB 90812345678' },
+      dc2: { line_items: [{ name: 'Spare Part', quantity: 3, description: 'RMA heads as per other side list' }] } }[id];
+    if (!d) return send(404, { code: 1, message: 'not found' });
+    return send(200, { code: 0, deliverychallan: { deliverychallan_id: id, deliverychallan_number: id === 'dc1' ? 'DC-TEST-0001' : 'DC-TEST-0002', date: today, customer_name: 'Mock Customer', notes: '', ...d } });
+  }
   if (u.pathname === '/books/v3/items') {
     const q = (u.searchParams.get('search_text') || '').toLowerCase();
     return send(200, { code: 0, items: items.filter((i) => i.name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q)) });

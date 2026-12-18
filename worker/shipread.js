@@ -106,8 +106,8 @@ export function parseChallanText(text) {
     // Per-line style: the RMA head / printer serial before this label (since the previous label).
     const prevEnd = k > 0 ? labels[k - 1].index + labels[k - 1][0].length : 0;
     const block = t.slice(prevEnd, lab.index);
-    // "RMA HEAD 5T264101543", "RMA Head # TA261102443", "RMA Motherboard # KC261100285": a serial must contain a digit.
-    const head = nums.length === 1 ? block.match(/RMA\s*(?!No\b)[A-Za-z]+(?:\s+(?!No\b)[A-Za-z]+)?\s*(?:S\/?\s*No\.?)?\s*[#:.]*\s*(?=[A-Z-]*\d)([A-Z0-9][A-Z0-9-]{5,})/i) : null;
+    // "RMA HEAD 5T264101543", "RMA Head # TA261102443", "New Head S/No. TA235101792", "RMA Motherboard # KC261100285": a serial must contain a digit.
+    const head = nums.length === 1 ? block.match(/(?:RMA|New)\s*(?!No\b)[A-Za-z]+(?:\s+(?!No\b)[A-Za-z]+)?\s*(?:S\/?\s*No\.?)?\s*[#:.]*\s*(?=[A-Z-]*\d)([A-Z0-9][A-Z0-9-]{5,})/i) : null;
     // The first "S/No" of the block is the printer's ("Printer S/No. X", "TSC TE310 S/No # X", "T6304e S/No. X").
     const prn = nums.length === 1 ? block.match(/S\/?\s*No\.?\s*[#:.]*\s*(?=[A-Z]*\d)([A-Z0-9]{6,})/i) : null;
     for (const n of nums) {
@@ -239,10 +239,10 @@ export const shipReadMethods = {
   // ---------- Our delivery challans in Zoho Books ----------
   dcReadCfg() {
     const g = (k, d = '') => this.one('SELECT value FROM meta WHERE key = ?', `dcread:${k}`)?.value ?? d;
-    return { on: g('on', '1') === '1', last: (() => { try { return JSON.parse(g('last', 'null')); } catch { return null; } })() };
+    return { on: g('on', '0') === '1', notifyTo: g('notify_to', ''), last: (() => { try { return JSON.parse(g('last', 'null')); } catch { return null; } })() };
   },
   // Reads delivery challans made in the last `days` days and applies the RMA numbers on them.
-  async dcReadRun({ days = 10, user = null, only = null } = {}) {
+  async dcReadRun({ days = 10, user = null, only = null, preview = false } = {}) {
     migrateShipRead(this.sql);
     const cfg = this.dcReadCfg();
     if (!cfg.on && !user) return { skipped: 'off' };
@@ -254,13 +254,32 @@ export const shipReadMethods = {
       list.push(...(d.deliverychallans || []));
       if (!d.page_context?.has_more_page) break;
     }
-    const counts = { challans: 0, rmas: 0, updated: 0, check: 0, skipped: 0 };
-    const closed = []; const flagged = [];
+    // Fetch the challans first (network), then apply them all at once (so a preview can be rolled back).
+    const fetched = [];
     for (const s of list) {
       if (only && s.deliverychallan_number !== only) continue;
       if (['void', 'draft'].includes(String(s.status || '').toLowerCase())) continue;
-      if (!only && this.one('SELECT 1 AS x FROM meta WHERE key = ? AND value = ?', `dcread:seen:${s.deliverychallan_id}`, String(s.last_modified_time || ''))) continue;
+      if (!only && !preview && this.one('SELECT 1 AS x FROM meta WHERE key = ? AND value = ?', `dcread:seen:${s.deliverychallan_id}`, String(s.last_modified_time || ''))) continue;
       const d = (await z.call('GET', `deliverychallans/${encodeURIComponent(s.deliverychallan_id)}`)).deliverychallan || {};
+      fetched.push({ s, d });
+    }
+    const PREVIEW = Symbol('preview');
+    let result;
+    const work = () => { result = this.dcApplyAll(fetched, user); if (preview) throw PREVIEW; };
+    if (preview) {
+      try { this.ctx.storage.transactionSync(work); } catch (e) { if (e !== PREVIEW) throw e; }
+      return { preview: true, ...result.counts, rows: result.rows, closedList: result.closed, flagged: result.flagged };
+    }
+    work();
+    const last = { at: Date.now(), ...result.counts, closed: result.closed.length, by: user?.name || 'schedule' };
+    this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('dcread:last', ?)", JSON.stringify(last));
+    return { ...last, rows: result.rows, closedList: result.closed, flagged: result.flagged, notifyTo: this.dcReadNotifyTo() };
+  },
+  // Applies fetched challans (synchronous: no network). Returns counts, closed, flagged and one row per RMA found.
+  dcApplyAll(fetched, user) {
+    const counts = { challans: 0, rmas: 0, updated: 0, check: 0, skipped: 0 };
+    const closed = []; const flagged = []; const out = [];
+    for (const { s, d } of fetched) {
       const lines = d.line_items || [];
       const text = lines.map((l) => `${l.name || ''}\n${l.description || ''}`).join('\n');
       const found = parseChallanText(text);
@@ -270,6 +289,7 @@ export const shipReadMethods = {
         if (lines.some((l) => /RMA|print\s*head|other\s*side\s*list|spare\s*part/i.test(`${l.name || ''} ${l.description || ''}`))) {
           counts.check++;
           flagged.push({ caseNo: null, dc: d.deliverychallan_number, detail: 'No OEM RMA numbers written in the DC text' });
+          out.push({ dc: d.deliverychallan_number, date: d.date, customer: d.customer_name || '', caseNo: null, result: 'check', detail: 'No OEM RMA numbers written in the DC text' });
           this.sql.exec(`INSERT OR REPLACE INTO oem_mail_log (key, at, source, received_at, subject, case_no, serial, ticket_id, ticket_no, result, detail, candidates, parsed)
             VALUES (?, ?, 'Zoho delivery challan', ?, ?, NULL, NULL, NULL, NULL, 'check', ?, NULL, NULL)`, `dc:${d.deliverychallan_id}#none`, Date.now(),
           Date.parse(`${d.date}T00:00:00+05:30`) || null, `${d.deliverychallan_number} · ${d.customer_name || ''}`.slice(0, 300),
@@ -284,22 +304,21 @@ export const shipReadMethods = {
       for (const f of found) {
         counts.rmas++;
         const key = `dc:${d.deliverychallan_id}#${f.caseNo}`;
-        if (this.one("SELECT 1 AS x FROM oem_mail_log WHERE key = ? AND result IN ('updated','no change')", key)) { counts.skipped++; continue; }
+        if (this.one("SELECT 1 AS x FROM oem_mail_log WHERE key = ? AND result IN ('updated','no change')", key)) { counts.skipped++; out.push({ dc: d.deliverychallan_number, date: d.date, customer: d.customer_name || '', caseNo: f.caseNo, result: 'done before', detail: 'Already applied' }); continue; }
         let r;
         try { r = this.dcApply(f, d, docket); } catch (e) { r = { result: 'error', detail: e.message }; }
         if (qtyNote && r.result === 'updated') r.detail = `${r.detail} (${qtyNote})`;
         if (r.result === 'updated') counts.updated++; else if (r.result === 'no change') counts.skipped++; else counts.check++;
         if (r.closed) closed.push({ ticket_no: r.ticket.ticket_no, caseNo: f.caseNo, dc: d.deliverychallan_number, date: d.date, customer: d.customer_name || '', printer: r.ticket.printer_sn || '', repl: r.repl || '' });
         else if (r.result !== 'updated' && r.result !== 'no change') flagged.push({ caseNo: f.caseNo, dc: d.deliverychallan_number, detail: r.detail });
+        out.push({ dc: d.deliverychallan_number, date: d.date, customer: d.customer_name || '', caseNo: f.caseNo, ticket_id: r.ticket?.id || null, ticket_no: r.ticket?.ticket_no || null, result: r.closed ? 'closed' : r.result, detail: r.detail });
         this.sql.exec(`INSERT OR REPLACE INTO oem_mail_log (key, at, source, received_at, subject, case_no, serial, ticket_id, ticket_no, result, detail, candidates, parsed)
           VALUES (?, ?, 'Zoho delivery challan', ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`, key, Date.now(), Date.parse(`${d.date}T00:00:00+05:30`) || null,
         `${d.deliverychallan_number} · ${d.customer_name || ''}`.slice(0, 300), f.caseNo, f.printerSn, r.ticket?.id || null, r.ticket?.ticket_no || null, r.result,
         String(r.detail || '').slice(0, 500), JSON.stringify({ dc: d.deliverychallan_number, date: d.date, ...f, docket }));
       }
     }
-    const last = { at: Date.now(), ...counts, closed: closed.length, by: user?.name || 'schedule' };
-    this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('dcread:last', ?)", JSON.stringify(last));
-    return { ...last, closedList: closed, flagged, notifyTo: this.dcReadNotifyTo() };
+    return { counts, closed, flagged, rows: out };
   },
   // One RMA number found on a DC → that RMA: received from OEM (with the replacement serial) and dispatched to the customer.
   dcApply(f, d, docket) {
@@ -357,5 +376,20 @@ export const shipReadMethods = {
     const m = this.mailCfg?.() || {};
     return m.mode === 'own' ? (m.fromEmail || m.username || null) : null;
   },
-  async dcReadNow(user, { dc = null, days = 10 } = {}) { return this.dcReadRun({ days: Math.min(60, Number(days) || 10), user, only: dc ? String(dc).trim() : null }); },
+  async dcReadNow(user, { dc = null, days = 10, preview = false } = {}) {
+    return this.dcReadRun({ days: Math.min(60, Number(days) || 10), user, only: dc ? String(dc).trim() : null, preview: !!preview });
+  },
+  dcReadSettings() {
+    migrateShipRead(this.sql);
+    const c = this.dcReadCfg();
+    return { on: c.on, notifyTo: c.notifyTo, notifyDefault: (() => { const m = this.mailCfg?.() || {}; return m.mode === 'own' ? (m.fromEmail || m.username || '') : ''; })(), last: c.last };
+  },
+  dcReadSave(user, { on, notifyTo } = {}) {
+    const to = String(notifyTo || '').trim().toLowerCase();
+    if (to && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) throw Object.assign(new Error('Enter a valid email address, or leave it empty.'), { status: 422 });
+    this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('dcread:on', ?)", on ? '1' : '0');
+    this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('dcread:notify_to', ?)", to);
+    this.audit(user, 'dc_read_settings', 'settings', null, { on: !!on, notifyTo: to });
+    return this.dcReadSettings();
+  },
 };

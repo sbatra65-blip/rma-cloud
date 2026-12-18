@@ -93,6 +93,12 @@ export const mailSenderMethods = {
   mailSenderResult({ test, ok, error, via, to }) {
     const v = JSON.stringify({ at: Date.now(), ok: !!ok, error: error ? String(error).slice(0, 300) : null, via: via || null, to: to ? String(to).slice(0, 200) : null });
     this.sql.exec('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', test ? 'mail:test' : 'mail:last', v);
+    // Failed sends are kept (last 200) for the daily automation report.
+    if (!ok && !test) {
+      this.sql.exec('CREATE TABLE IF NOT EXISTS mail_fail_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, error TEXT, recipient TEXT)');
+      this.sql.exec('INSERT INTO mail_fail_log (at, error, recipient) VALUES (?, ?, ?)', Date.now(), error ? String(error).slice(0, 300) : null, to ? String(to).slice(0, 200) : null);
+      this.sql.exec('DELETE FROM mail_fail_log WHERE id NOT IN (SELECT id FROM mail_fail_log ORDER BY id DESC LIMIT 200)');
+    }
     return true;
   },
 
