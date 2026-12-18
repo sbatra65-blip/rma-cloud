@@ -50,6 +50,18 @@ const CUSTOMER_FIELDS = [
   ['phone', 'Phone', false, ['phone', 'mobile', 'contact no']],
   ['gstin', 'GSTIN', false, ['gstin', 'gst', 'gst no', 'gst number']],
 ];
+const CAREPACK_FIELDS = [
+  ['invoice_number', 'Invoice number', true, ['invoice no', 'invoice number', 'invoice', 'inv no']],
+  ['serial_number', 'Serial number', true, ['serial no', 'serial number', 'serial', 'sn', 's/n', 'device serial']],
+  ['warranty_end', 'Warranty end', true, ['warranty end', 'care pack end', 'end date', 'valid till', 'expiry']],
+  ['customer_name', 'Customer', false, ['company name', 'customer', 'customer name', 'company', 'party']],
+  ['invoice_date', 'Invoice date', false, ['invoice date', 'date']],
+  ['product', 'Product', false, ['product', 'item', 'item name']],
+  ['printer_model', 'Model', false, ['model', 'printer model']],
+  ['oem_brand', 'Brand', false, ['brand', 'oem', 'oem brand']],
+  ['care_pack_type', 'Care pack', false, ['care pack length', 'care pack', 'care pack type', 'length', 'plan']],
+  ['oem_invoice_number', 'OEM invoice number', false, ['oem invoice no', 'oem invoice number', 'oem invoice']],
+];
 const norm = (s) => s.toLowerCase().replace(/[^a-z0-9/ ]/g, ' ').replace(/\s+/g, ' ').trim();
 function autoMap(fields, columns) {
   const map = {};
@@ -70,8 +82,10 @@ export default function Import({ user, reloadBoot, onChange }) {
       <div className="tabs" role="tablist">
         <button role="tab" aria-selected={kind === 'rma'} onClick={() => setKind('rma')}>RMAs</button>
         <button role="tab" aria-selected={kind === 'customers'} onClick={() => setKind('customers')}>Customers</button>
+        <button role="tab" aria-selected={kind === 'carepacks'} onClick={() => setKind('carepacks')}>Care packs</button>
       </div>
       {kind === 'rma' ? <Importer key="rma" kind="rma" fields={RMA_FIELDS} onDone={onChange} />
+        : kind === 'carepacks' ? <Importer key="cp" kind="carepacks" fields={CAREPACK_FIELDS} onDone={onChange} />
         : <Importer key="c" kind="customers" fields={CUSTOMER_FIELDS} onDone={reloadBoot} />}
       {kind === 'rma' && <ImportLog />}
     </>
@@ -117,6 +131,12 @@ function Importer({ kind, fields, onDone }) {
         await onDone?.();
         return;
       }
+      if (kind === 'carepacks') {
+        const r = await post('/api/import/carepacks', { rows, dryRun });
+        const out = { total: rows.length, imported: r.devices, text: `${r.devices} serials on ${r.invoices} invoices${dryRun ? ' would be added' : ' added'}`, duplicates: r.duplicates, duplicateList: r.duplicateList, errors: r.errors, errorList: r.errorList };
+        if (dryRun) setPreview(out); else { setResult(out); setPreview(null); onDone?.(); toast(`${r.devices} care pack serials imported`); }
+        return;
+      }
       const total = { total: 0, imported: 0, duplicates: 0, errors: 0, duplicateList: [], errorList: [] };
       for (let i = 0; i < rows.length; i += 500) {
         const r = await post('/api/import/rma', { rows: rows.slice(i, i + 500), fileName: sheet.fileName, dryRun });
@@ -140,7 +160,7 @@ function Importer({ kind, fields, onDone }) {
           <p>Drop an .xlsx or .csv file here, or</p>
           <button className="btn ghost" onClick={() => ref.current.click()}>Choose file</button>
           <input ref={ref} type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={(e) => { if (e.target.files[0]) pick(e.target.files[0]); e.target.value = ''; }} />
-          <p className="muted small">The first row must hold the column headings.{kind === 'rma' ? ' Duplicates (same OEM RMA #, same old ticket number, or same printer + part already imported) are skipped.' : ' Existing customers (same code, or same name) are updated.'}</p>
+          <p className="muted small">The first row must hold the column headings.{kind === 'rma' ? ' Duplicates (same OEM RMA #, same old ticket number, or same printer + part already imported) are skipped.' : kind === 'carepacks' ? ' Rows with the same invoice number become one care pack invoice. Serials already in the register (same serial and end date) are skipped. The Care pack registry export (Care packs → Export CSV) imports as it is.' : ' Existing customers (same code, or same name) are updated.'}</p>
         </div>
       ) : (
         <>
@@ -172,7 +192,7 @@ function Importer({ kind, fields, onDone }) {
           {result && <Summary r={result} title="Imported" done />}
           {!result && (
             <div className="row end">
-              {kind === 'rma' && <button className="btn ghost" disabled={!!busy} onClick={() => run(true)}>{busy === 'check' ? 'Checking…' : 'Check first'}</button>}
+              {kind !== 'customers' && <button className="btn ghost" disabled={!!busy} onClick={() => run(true)}>{busy === 'check' ? 'Checking…' : 'Check first'}</button>}
               <button className="btn primary" disabled={!!busy} onClick={() => run(false)}>{busy === 'import' ? 'Importing…' : `Import ${sheet.rows.length} rows`}</button>
             </div>
           )}

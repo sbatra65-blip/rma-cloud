@@ -1403,6 +1403,27 @@ console.log('Standard warranty');
   } finally { zm.kill(); }
 }
 
+// ---- Care pack import ----
+console.log('Care pack import');
+{
+  const rows = [
+    { _row: 2, invoice_number: 'DEMO/INV/0001', customer_name: 'Import Test Co', printer_model: 'TE210', care_pack_type: '2 Year Care Pack', serial_number: 'CPIMP0001', warranty_end: '31-12-2027' },
+    { _row: 3, invoice_number: 'DEMO/INV/0001', customer_name: 'Import Test Co', printer_model: 'TE210', care_pack_type: '2 Year Care Pack', serial_number: 'CPIMP0002', warranty_end: '2027-12-31' },
+    { _row: 4, invoice_number: 'DEMO/INV/0002', customer_name: 'Import Test Co', printer_model: 'T6304e', care_pack_type: '3 Year Care Pack', serial_number: 'CPIMP0003', warranty_end: '15-Mar-2028' },
+    { _row: 5, invoice_number: 'DEMO/INV/0002', serial_number: 'CPIMP0004', warranty_end: 'soon' },
+  ];
+  r = await owner('POST', '/api/import/carepacks', { rows, dryRun: true });
+  ok(r.status === 200 && r.data.invoices === 2 && r.data.devices === 3 && r.data.errors === 1, 'care pack import check: 2 invoices, 3 serials, bad date reported', JSON.stringify(r.data));
+  r = await owner('POST', '/api/import/carepacks', { rows });
+  ok(r.status === 200 && r.data.devices === 3, 'care packs imported', JSON.stringify(r.data));
+  r = await owner('POST', '/api/import/carepacks', { rows });
+  ok(r.data.devices === 0 && r.data.duplicates === 3, 'importing again skips the same serials', JSON.stringify(r.data));
+  r = await owner('GET', '/api/carepack/registry?q=CPIMP');
+  ok(r.data.length === 3 && r.data.some((x) => x.serial_number === 'CPIMP0003' && x.warranty_end === '2028-03-15'), 'imported serials in the care pack register', JSON.stringify(r.data).slice(0, 300));
+  r = await ravi('POST', '/api/import/carepacks', { rows });
+  ok(r.status === 403 || r.status === 401, 'care pack import is for Admins and Managers');
+}
+
 // ---- Reports and charts ----
 console.log('Reports and charts');
 {

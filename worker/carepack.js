@@ -203,6 +203,59 @@ export const carePackMethods = {
     const pick = status === 'expired' ? (r) => r.expired : STATUS_LABEL[status] ? (r) => r.status === status : null;
     return { total: this.one('SELECT COUNT(*) AS n FROM cp_batches').n, counts, rows: pick ? all.filter(pick) : all };
   },
+  // Import care packs from a sheet (the Care pack registry export, or the same columns): rows with the same
+  // invoice number become one care pack invoice. Serials already in the register are skipped.
+  importCarePacks(user, { rows, dryRun = false } = {}) {
+    if (!Array.isArray(rows) || !rows.length) throw err(422, 'No rows to import');
+    if (rows.length > 5000) throw err(422, 'Import at most 5000 rows at a time');
+    const day = (v) => {
+      const t = String(v ?? '').trim();
+      if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
+      const m = t.match(/^(\d{1,2})[-/.](\d{1,2}|[A-Za-z]{3})[-/.](\d{2,4})$/);
+      if (!m) return null;
+      const mon = /^\d+$/.test(m[2]) ? Number(m[2]) : ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(m[2].toLowerCase()) + 1;
+      const y = Number(m[3]) < 100 ? 2000 + Number(m[3]) : Number(m[3]);
+      return mon >= 1 && mon <= 12 ? `${y}-${String(mon).padStart(2, '0')}-${String(Number(m[1])).padStart(2, '0')}` : null;
+    };
+    const s = (v, n = 200) => { const x = String(v ?? '').trim(); return x ? x.slice(0, n) : null; };
+    const errors = []; const dups = [];
+    const groups = new Map();
+    rows.forEach((r, i) => {
+      const inv = s(r.invoice_number, 60); const sn = s(r.serial_number, 60); const end = day(r.warranty_end);
+      if (!inv || !sn) { errors.push(`Row ${r._row || i + 2}: invoice number and serial number are needed`); return; }
+      if (!end) { errors.push(`Row ${r._row || i + 2}: warranty end date missing or not a date`); return; }
+      if (this.one('SELECT 1 AS x FROM cp_devices WHERE serial_number = ? AND warranty_end = ?', sn, end)) { dups.push(sn); return; }
+      const g = groups.get(inv) || { inv, customer: s(r.customer_name), date: day(r.invoice_date), product: s(r.product), model: s(r.printer_model), brand: s(r.oem_brand, 60),
+        type: s(r.care_pack_type, 80), oemInv: s(r.oem_invoice_number, 60), devices: [] };
+      if (g.devices.some((d) => d.sn.toUpperCase() === sn.toUpperCase())) { dups.push(sn); return; }
+      g.devices.push({ sn, end, model: s(r.printer_model), type: s(r.care_pack_type, 80) });
+      groups.set(inv, g);
+    });
+    let invoices = 0; let devices = 0;
+    if (!dryRun) {
+      const now = Date.now();
+      for (const g of groups.values()) {
+        const set = (this.one('SELECT MAX(line_set_index) AS n FROM cp_batches WHERE invoice_number = ?', g.inv)?.n || 0) + 1;
+        const cust = g.customer ? this.one('SELECT id, city FROM customers WHERE name = ? COLLATE NOCASE', g.customer) : null;
+        this.sql.exec(`INSERT INTO cp_batches (invoice_number, line_set_index, source, customer_id, customer_name, customer_city, invoice_date, oem_brand, care_pack_type, printer_model,
+          printer_item_name, invoice_item_name, invoice_qty, device_count, status, oem_invoice_number, created_at, created_by) VALUES (?,?, 'import', ?,?,?,?,?,?,?,?,?,?,?, 'IMPORTED', ?,?,?)`,
+        g.inv, set, cust?.id || null, g.customer, cust?.city || null, g.date, g.brand, g.type, g.model, g.product, g.type ? `${g.type}${g.model ? ` – ${g.model}` : ''}` : null,
+        g.devices.length, g.devices.length, g.oemInv, now, user.name);
+        const id = this.one('SELECT last_insert_rowid() AS id').id;
+        for (const d of g.devices) {
+          this.sql.exec('INSERT INTO cp_devices (batch_id, serial_number, oem_brand, care_pack_type, original_model, warranty_end, created_at) VALUES (?,?,?,?,?,?,?)',
+            id, d.sn, g.brand, d.type || g.type, d.model || g.model, d.end, now);
+          devices++;
+        }
+        invoices++;
+      }
+      this.audit(user, 'import', 'carepacks', null, { invoices, devices, duplicates: dups.length, errors: errors.length });
+    } else {
+      invoices = groups.size; devices = [...groups.values()].reduce((a, g) => a + g.devices.length, 0);
+    }
+    return { invoices, devices, duplicates: dups.length, duplicateList: dups.slice(0, 50), errors: errors.length, errorList: errors.slice(0, 50) };
+  },
+
   cpRegistry(user, { q = '', status = '' } = {}) {
     const rows = this.all(`SELECT b.status AS _status, b.invoice_number, b.customer_name, COALESCE(b.printer_item_name, b.invoice_item_name, b.printer_model, '') AS product,
       COALESCE(d.original_model, b.printer_model) AS model, b.oem_invoice_number, d.serial_number, COALESCE(d.care_pack_type, b.care_pack_type) AS length,

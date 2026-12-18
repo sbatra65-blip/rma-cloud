@@ -909,6 +909,7 @@ async function handle(request, env, ctx) {
     return respond(r);
   }
   if (path === '/api/import/log' && method === 'GET') return respond(await ccall(env, user, 'importLog'));
+  if (path === '/api/import/carepacks' && method === 'POST') return respond(await ccall(env, user, 'importCarePacks', await body(request, 4 * 1024 * 1024)));
   if (path === '/api/import/customers' && method === 'POST') return respond(await ccall(env, user, 'importCustomers', await body(request, 4 * 1024 * 1024)));
 
   // Masters
