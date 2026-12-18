@@ -18,11 +18,11 @@ const adjustments = [];
 const dAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
 const INVOICES = [
   { invoice_id: '7001', invoice_number: 'IS-GST-2627-0101', date: dAgo(100), status: 'paid', customer_id: '6001', customer_name: 'Sharma Printer Care',
-    line_items: [{ name: 'TSC TE310 Printer', sku: 'TE310-A001', item_id: '1001', quantity: 2, serial_numbers: ['WARR0001', 'WARR0002'] }, { name: 'Labels', sku: 'LBL', quantity: 10 }] },
+    line_items: [{ name: 'TSC TE310 Printer', sku: 'TE310-A001', item_id: '1001', quantity: 2, serial_numbers: ['WARR0001', 'WARR0002'] }, { name: 'Labels', sku: 'LBL', quantity: 10 }, { name: 'TSC TE310 Print Head 203 dpi', sku: 'TPH-TE310', item_id: '1009', quantity: 1, serial_numbers: ['TPHSPARE1'] }] },
   { invoice_id: '7002', invoice_number: 'IS-GST-2526-0900', date: dAgo(500), status: 'paid', customer_id: '6001', customer_name: 'Sharma Printer Care',
     line_items: [{ name: 'TSC TE310 Printer', sku: 'TE310-A001', item_id: '1001', quantity: 1, serial_numbers: ['WARROLD01'] }] },
   { invoice_id: '7003', invoice_number: 'IS-GST-2627-0102', date: dAgo(40), status: 'sent', customer_id: '6002', customer_name: 'Verma Retail Pvt Ltd',
-    line_items: [{ name: 'BLUEBIRD EF501 Mobile Computer', sku: 'EF501-BB', item_id: '1005', quantity: 1, serial_numbers: ['BBEF5010001'] }] },
+    line_items: [{ name: 'BLUEBIRD EF501 Mobile Computer', sku: 'EF501-BB', item_id: '1005', quantity: 1, serial_numbers: ['BBEF5010001'] }, { name: 'TSC TE310 Print Head 203 dpi', sku: 'TPH-TE310', item_id: '1009', quantity: 1, serial_numbers: ['TPHSPARE2'] }] },
   { invoice_id: '7004', invoice_number: 'IS-GST-2627-0103', date: dAgo(20), status: 'sent', customer_id: '6002', customer_name: 'Verma Retail Pvt Ltd', hidden: true,
     line_items: [{ name: 'TSC TE310 Printer', sku: 'TE310-A001', item_id: '1001', quantity: 1, serial_numbers: ['WARRLATE1'] }] },
 ];

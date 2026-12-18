@@ -2,7 +2,8 @@
 // Sales register: printer serials from Zoho Books invoices (serial numbers on invoice lines), filled a batch at a time
 // (newest 13 months first run, then new invoices). On a new RMA without a care pack, the serial's invoice date gives the cover:
 //   printers 12 months from invoice; head: within 12 months AND TPH mileage up to 25 km; platen roller: up to 25 km;
-//   power supply / adaptor: 3 months; BlueBird devices 12 months, breakage not covered. Out of cover blocks the RMA.
+//   power supply / adaptor: 3 months; BlueBird devices 12 months, breakage not covered.
+//   Spare print head (the head's own serial on a sales invoice): within 3 months AND TPH mileage up to 25 km. Out of cover blocks the RMA.
 import { useZohoDev } from './zoho.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
@@ -15,7 +16,7 @@ const addMonths = (iso, m) => {
   return new Date(t.getTime() - 86400000).toISOString().slice(0, 10); // cover ends the day before
 };
 const dmy = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
-export const DEFAULT_RULES = { printerMonths: 12, bluebirdMonths: 12, headMonths: 12, headKm: 25, platenKm: 25, adaptorMonths: 3 };
+export const DEFAULT_RULES = { printerMonths: 12, bluebirdMonths: 12, headMonths: 12, headKm: 25, platenKm: 25, adaptorMonths: 3, spareHeadMonths: 3, spareHeadKm: 25 };
 const isHead = (p) => /\b(print\s*)?head\b|\btph\b|printhead/i.test(String(p || ''));
 const isPlaten = (p) => /platen|roller/i.test(String(p || ''));
 const isAdaptor = (p) => /power\s*(supply|adaptor|adapter)|adaptor|adapter|psu/i.test(String(p || ''));
@@ -44,11 +45,14 @@ export function standardCover(rules, sale, t, today = istToday()) {
   let rule = `${kind}: ${blue ? r.bluebirdMonths : r.printerMonths} months from invoice`;
   if (!blue && isAdaptor(part)) { end = addMonths(sale.invoice_date, r.adaptorMonths); rule = `Power adaptor: ${r.adaptorMonths} months from invoice`; }
   if (!blue && isHead(part)) {
-    end = addMonths(sale.invoice_date, r.headMonths);
-    rule = `Print head: ${r.headKm} km or ${r.headMonths} months, whichever is earlier`;
+    // A head sold on its own (spare) has its own, shorter cover from the invoice that sold it.
+    const months = t.spare_head ? r.spareHeadMonths : r.headMonths;
+    const km = t.spare_head ? r.spareHeadKm : r.headKm;
+    end = addMonths(sale.invoice_date, months);
+    rule = `${t.spare_head ? 'Spare print head' : 'Print head'}: ${km} km or ${months} months, whichever is earlier`;
     const m = t.tph_mileage === '' || t.tph_mileage === null || t.tph_mileage === undefined ? null : Number(t.tph_mileage);
     if (m === null || Number.isNaN(m)) why.push('Enter the TPH mileage — head warranty depends on it.');
-    else if (m / 1000 > r.headKm) why.push(`Head has run ${(m / 1000).toFixed(1)} km; head warranty covers up to ${r.headKm} km.`);
+    else if (m / 1000 > km) why.push(`Head has run ${(m / 1000).toFixed(1)} km; ${t.spare_head ? 'spare ' : ''}head warranty covers up to ${km} km.`);
   }
   if (!blue && isPlaten(part)) {
     rule = `Platen roller: up to ${r.platenKm} km (within the printer's ${r.printerMonths} months)`;
@@ -74,8 +78,8 @@ export const warrantyMethods = {
   wrSave(user, b = {}) {
     migrateWarranty(this.sql);
     const r = {};
-    for (const [k, max] of [['printerMonths', 120], ['bluebirdMonths', 120], ['headMonths', 120], ['headKm', 1000], ['platenKm', 1000], ['adaptorMonths', 120]]) {
-      const v = Number(b.rules?.[k]);
+    for (const [k, max] of [['printerMonths', 120], ['bluebirdMonths', 120], ['headMonths', 120], ['headKm', 1000], ['platenKm', 1000], ['adaptorMonths', 120], ['spareHeadMonths', 120], ['spareHeadKm', 1000]]) {
+      const v = Number(b.rules?.[k] ?? DEFAULT_RULES[k]);
       if (!(v >= 0 && v <= max)) throw err(422, `Check the value for ${k}.`);
       r[k] = Math.round(v * 10) / 10;
     }
@@ -133,9 +137,23 @@ export const warrantyMethods = {
   async wrSyncNow(user) { return this.wrSync({ force: true, user, max: 150 }); },
 
   // For the RMA form: what cover this serial has. invoiceNo: look up that invoice in Zoho if the serial is not in the register yet.
-  async wrCheck(user, { sn, invoiceNo, part, tph, printerMileage, damage, model }) {
+  // The sale of a spare print head: the faulty head's own serial on a sales invoice (not the printer's).
+  wrSpareHeadSale(part, partSn, printerSn) {
+    const hk = snNorm(partSn);
+    if (!isHead(part) || !hk || hk === snNorm(printerSn)) return null;
+    return this.one('SELECT * FROM sales_serials WHERE serial_norm = ?', hk);
+  },
+
+  async wrCheck(user, { sn, invoiceNo, part, partSn, tph, printerMileage, damage, model }) {
     const cfg = this.wrCfg();
     const k = snNorm(sn);
+    const spare = this.wrSpareHeadSale(part, partSn, sn);
+    if (spare) {
+      const cover = standardCover(cfg.rules, spare, { faulty_part: part, tph_mileage: tph, printer_mileage: printerMileage, physical_damage: damage ? 1 : 0, printer_model: model, spare_head: true });
+      const cust = spare.customer_name ? this.one('SELECT id, name, city FROM customers WHERE name = ? COLLATE NOCASE AND active = 1', spare.customer_name) : null;
+      return { on: cfg.on, found: true, spareHead: true, sale: { invoice_no: spare.invoice_no, invoice_date: spare.invoice_date, customer_name: spare.customer_name, customer_zoho_id: spare.customer_zoho_id, item_name: spare.item_name, sku: spare.sku },
+        customer: cust, cover };
+    }
     if (!k) return { on: cfg.on, found: false };
     let sale = this.one('SELECT * FROM sales_serials WHERE serial_norm = ?', k);
     let problem = null;
@@ -162,6 +180,12 @@ export const warrantyMethods = {
   wrEnsure(v) {
     const cfg = this.wrCfg();
     if (!cfg.on) return {};
+    const spare = this.wrSpareHeadSale(v.faulty_part, v.faulty_part_sn, v.printer_sn);
+    if (spare) {
+      const c = standardCover(cfg.rules, spare, { ...v, spare_head: true });
+      if (!c.ok) throw err(409, `RMA blocked — spare print head out of warranty: ${c.reasons.join(' ')}`);
+      return { cover_type: 'standard', warranty_invoice_no: spare.invoice_no, warranty_invoice_date: spare.invoice_date, warranty_end: c.end, physical_damage: Number(v.physical_damage) === 1 ? 1 : 0 };
+    }
     const sale = this.one('SELECT * FROM sales_serials WHERE serial_norm = ?', snNorm(v.printer_sn));
     if (!sale) throw err(409, `RMA blocked: serial ${v.printer_sn} is not in the care pack register or in Zoho sales invoices. Enter the sales invoice number on the form to check its standard warranty.`);
     const c = standardCover(cfg.rules, sale, v);

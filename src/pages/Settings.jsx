@@ -345,6 +345,8 @@ export function WarrantyPanel() {
         {num('printerMonths', 'Printers: months from invoice')}
         {num('headMonths', 'Print head: months', 'whichever is earlier with km')}
         {num('headKm', 'Print head: km (TPH mileage)')}
+        {num('spareHeadMonths', 'Spare print head: months', 'head sold on its own; whichever is earlier with km')}
+        {num('spareHeadKm', 'Spare print head: km (TPH mileage)')}
         {num('platenKm', 'Platen roller: km (printer mileage)')}
         {num('adaptorMonths', 'Power adaptor: months')}
         {num('bluebirdMonths', 'BlueBird devices: months', 'breakage never covered')}

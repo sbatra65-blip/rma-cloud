@@ -161,11 +161,11 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
   const wrOn = !editing && (!!boot.settings?.warranty_on || !!boot.settings?.zoho_connected);
   const wrEnforced = !!boot.settings?.warranty_on;
   const p0 = parts[0] || {};
-  const wrKey = JSON.stringify([f.printer_sn, p0.faulty_part, p0.tph_mileage, f.printer_mileage, damage, f.printer_model, cover === false]);
+  const wrKey = JSON.stringify([f.printer_sn, p0.faulty_part, p0.faulty_part_sn, p0.tph_mileage, f.printer_mileage, damage, f.printer_model, cover === false]);
   const checkWarranty = (inv) => {
     if (!wrOn || cover !== false || f.printer_sn.trim().length < 4) { setWr(null); return; }
-    const q = new URLSearchParams({ sn: f.printer_sn, part: p0.faulty_part || '', tph: p0.tph_mileage ?? '', pm: f.printer_mileage ?? '', damage: damage ? '1' : '0', model: f.printer_model || '', invoice: inv || '' });
-    get(`/api/warranty/check?${q}`).then((r) => { setWr(r); if (r.found && r.sale?.invoice_date) setF((x) => (x.purchase_date ? x : { ...x, purchase_date: r.sale.invoice_date })); }).catch((e) => setWr({ found: false, problem: e.message }));
+    const q = new URLSearchParams({ sn: f.printer_sn, part: p0.faulty_part || '', psn: p0.faulty_part_sn || '', tph: p0.tph_mileage ?? '', pm: f.printer_mileage ?? '', damage: damage ? '1' : '0', model: f.printer_model || '', invoice: inv || '' });
+    get(`/api/warranty/check?${q}`).then((r) => { setWr(r); if (r.found && !r.spareHead && r.sale?.invoice_date) setF((x) => (x.purchase_date ? x : { ...x, purchase_date: r.sale.invoice_date })); }).catch((e) => setWr({ found: false, problem: e.message }));
   };
   useEffect(() => { const t = setTimeout(() => checkWarranty(''), 500); return () => clearTimeout(t); }, [wrKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -818,7 +818,7 @@ function WarrantyBox({ enforced, wr, inv, setInv, onCheck, damage, setDamage, bl
       {!wr && <span className="muted">Checking the standard warranty…</span>}
       {wr?.found && <>
         <div><b>{wr.cover.ok ? `Standard warranty till ${d(wr.cover.end)}` : enforced ? 'Out of standard warranty — the RMA cannot be raised' : 'Out of standard warranty (checking is off, so the RMA is not blocked)'}</b></div>
-        <div>Sold on invoice <b className="mono">{wr.sale.invoice_no}</b> dated {d(wr.sale.invoice_date)} to {wr.sale.customer_name}{wr.sale.item_name ? ` · ${wr.sale.item_name}` : ''}</div>
+        <div>{wr.spareHead ? 'Spare print head sold' : 'Sold'} on invoice <b className="mono">{wr.sale.invoice_no}</b> dated {d(wr.sale.invoice_date)} to {wr.sale.customer_name}{wr.sale.item_name ? ` · ${wr.sale.item_name}` : ''}</div>
         <div className="muted">{wr.cover.rule}</div>
         {wr.cover.reasons.map((r, i) => <div key={i} className="err-text">{r}</div>)}
         {!customerSet && wr.sale.customer_name && <button type="button" className="btn ghost small" style={{ marginTop: 6 }} onClick={onUseCustomer}>Use customer {wr.sale.customer_name}</button>}
