@@ -965,6 +965,16 @@ async function handle(request, env, ctx) {
     ctx.waitUntil(flushCustomerNotices(env, user, url));
     return respond(r);
   }
+  // Delivery challans → RMAs, and undo of automatic changes
+  if (path === '/api/oem-mail/dc-read' && method === 'POST') {
+    const b = await body(request);
+    const r = await ccall(env, user, 'dcReadNow', { dc: b.dc || null, days: b.days });
+    ctx.waitUntil(flushCustomerNotices(env, user, url));
+    return respond(r);
+  }
+  if (path === '/api/auto-changes' && method === 'GET') return respond(await ccall(env, user, 'autoChangeList', { limit: url.searchParams.get('limit') }));
+  m = path.match(/^\/api\/auto-changes\/(\d{1,10})\/undo$/);
+  if (m && method === 'POST') return respond(await ccall(env, user, 'autoChangeUndo', { id: m[1] }));
   // Voice / text commands
   if (path === '/api/assist/status' && method === 'GET') return respond(await ccall(env, user, 'assistStatus'));
   if (path === '/api/assist' && method === 'POST') {
@@ -1186,6 +1196,7 @@ async function sendBackup(env, user, appUrl, to, how) {
 const DAILY_CRON = '30 3 * * *';
 const MAIL_CRON = '30 4-12 * * 1-6'; // every hour 10 am – 6 pm IST, Monday to Saturday
 const INVOICE_CRON = '30 2 * * *'; // 8 am IST every day: read new sales invoices for the standard warranty
+const DC_CRON = '0 3 * * *'; // 8:30 am IST every day: read new delivery challans, close their RMAs, mail the list
 
 async function runBackups(env, appUrl) {
   const companies = await dcall(env, 'reminderRecipients', {});
@@ -1676,6 +1687,40 @@ async function runOemMail(env) {
   }
 }
 
+// Daily 8:30 am IST: new delivery challans in Zoho Books → RMAs on them received, dispatched and closed;
+// the list of RMAs closed (and DCs that need correcting) goes to the company's RMA mailbox.
+async function runDcRead(env) {
+  const companies = await dcall(env, 'reminderRecipients', {});
+  for (const c of companies) {
+    const sys = { userId: null, name: 'System', role: 'System', companyId: c.companyId, companyName: c.name, ticketPrefix: c.ticketPrefix };
+    try {
+      const r = await ccall(env, sys, 'dcReadRun', {});
+      if (r?.skipped) continue;
+      await mailDcSummary(env, c, r);
+    } catch (e) { console.error('dc read', c.code, e); }
+  }
+}
+function dcSummaryMail(companyName, r, todayIso) {
+  const name = String(r.notifyTo || '').split('@')[0].split(/[._-]/)[0];
+  const hi = name ? `Hi ${name.charAt(0).toUpperCase()}${name.slice(1)},` : 'Hi,';
+  const rows = r.closedList.map((x) => `<tr><td>${htmlEsc(x.caseNo)}</td><td>${htmlEsc(x.ticket_no)}</td><td>${htmlEsc(x.printer)}</td><td>${htmlEsc(x.repl)}</td><td>${htmlEsc(x.dc)}</td><td>${htmlEsc(x.date)}</td><td>${htmlEsc(x.customer)}</td></tr>`).join('');
+  const flags = (r.flagged || []).map((x) => `<li>${htmlEsc(x.dc)}${x.caseNo ? ` · RMA ${htmlEsc(x.caseNo)}` : ''}: ${htmlEsc(x.detail)}</li>`).join('');
+  const html = `<p>${hi}</p><p>Greetings!!</p>`
+    + (r.closedList.length ? `<p>These RMAs were closed today from the delivery challans in Zoho Books:</p>
+<table border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse"><tr><th>OEM RMA No</th><th>RMA</th><th>Printer S/No</th><th>Replacement S/No</th><th>DC No</th><th>DC date</th><th>Customer</th></tr>${rows}</table>
+<p>Closed RMA numbers: ${r.closedList.map((x) => htmlEsc(x.caseNo)).join(', ')}</p>` : '<p>No RMA was closed from delivery challans today.</p>')
+    + (flags ? `<p>Please check these (not changed):</p><ul>${flags}</ul>` : '')
+    + `<p>Regards,<br>${htmlEsc(companyName)} – TrackMyRMA</p>`;
+  return { subject: `RMAs closed from delivery challans – ${todayIso} (${r.closedList.length})`, html };
+}
+async function mailDcSummary(env, c, r) {
+  if (!r.notifyTo || (!r.closedList?.length && !r.flagged?.length)) return;
+  const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+  const m = dcSummaryMail(c.name, r, today);
+  const sent = await companyMail(env, c.companyId, { to: r.notifyTo, ...m }, { companyName: c.name });
+  if (!sent.ok) console.error('dc summary mail', c.code, sent.error);
+}
+
 // Daily 8 am IST: read new Zoho sales invoices into the warranty register (before the working day starts).
 async function runInvoiceRead(env) {
   const companies = await dcall(env, 'reminderRecipients', {});
@@ -1779,6 +1824,7 @@ export default {
       // 02:00-05:00 IST: offsite backup runs; 09:00 IST: reminders and emailed backups.
       if (event.cron === INVOICE_CRON) return void (await runInvoiceRead(env));
       if (event.cron === MAIL_CRON) return void (await runOemMail(env));
+      if (event.cron === DC_CRON) return void (await runDcRead(env));
       if (event.cron && event.cron !== DAILY_CRON) return void (await runOffsite(env, { how: 'scheduled' }));
       const appUrl = env.APP_URL || (await dcall(env, 'appUrl', {})) || 'https://rma-cloud.workers.dev';
       await runReminders(env, appUrl);

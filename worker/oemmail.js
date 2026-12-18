@@ -7,6 +7,7 @@
 import { decryptSecret, encryptSecret } from './crypto.js';
 import { htmlToText, imapFetch, parseMime } from './imap.js';
 import { useZohoDev } from './zoho.js';
+import { parseProviderTable } from './shipread.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 const snNorm = (s) => String(s || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
@@ -307,10 +308,20 @@ export const oemMailMethods = {
       if (day === 0 || h < 10 || h > 18) return { skipped: 'outside 10 am–6 pm Mon–Sat' };
     }
     this.oemMailRecheck();
-    const since = Math.max(Date.now() - 7 * 86400000, (cfg.last?.at || 0) - 86400000);
+    // First run with shipment tables: look back 30 days so provider mails read earlier get their rows applied too.
+    const backfill = !this.one("SELECT 1 AS x FROM meta WHERE key = 'shipread:backfilled'");
+    const since = backfill ? Date.now() - 30 * 86400000 : Math.max(Date.now() - 7 * 86400000, (cfg.last?.at || 0) - 86400000);
     const { mails, problems } = await this.oemMailCollect(cfg, since);
     const counts = { read: 0, updated: 0, check: 0, skipped: 0 };
     for (const m of mails.sort((a, b) => (a.receivedAt || 0) - (b.receivedAt || 0))) {
+      // Provider shipment table (e.g. R-Logic): one row per RMA, each logged on its own (rows already applied are skipped).
+      const rows = parseProviderTable(m.text);
+      if (rows.length) {
+        let c;
+        try { c = this.providerMailApply(m, rows); } catch (e) { c = { updated: 0, check: 1, skipped: 0 }; problems.push(`${m.subject}: ${e.message}`); }
+        counts.read++; counts.updated += c.updated; counts.check += c.check; counts.skipped += c.skipped;
+        continue;
+      }
       // Read once — except emails logged as "check" before the details were kept, which are read again so a person can choose the RMA.
       if (this.one("SELECT 1 AS x FROM oem_mail_log WHERE key = ? AND NOT (result = 'check' AND parsed IS NULL)", m.key)) continue;
       counts.read++;
@@ -322,6 +333,7 @@ export const oemMailMethods = {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, m.key, Date.now(), m.source, m.receivedAt || null, String(m.subject).slice(0, 300), sub.caseNo || null, sub.serial || null,
       r.ticket?.id || null, r.ticket?.ticket_no || null, r.result, String(r.detail || '').slice(0, 500), r.candidates ? JSON.stringify(r.candidates) : null, r.parsed ? JSON.stringify(r.parsed) : null);
     }
+    if (backfill) this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('shipread:backfilled', ?)", String(Date.now()));
     const last = { at: Date.now(), ...counts, problems, by: user?.name || 'schedule' };
     this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('oemmail:last', ?)", JSON.stringify(last));
     return last;

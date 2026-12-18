@@ -12,6 +12,7 @@ import { chaseMethods, migrateChase } from './chase.js';
 import { convZohoMethods } from './convzoho.js';
 import { assistMethods } from './assist.js';
 import { migrateOemMail, oemMailMethods } from './oemmail.js';
+import { migrateShipRead, shipReadMethods } from './shipread.js';
 import { reportsMethods } from './reports.js';
 import { migrateWarranty, warrantyMethods } from './warranty.js';
 import { DurableObject } from 'cloudflare:workers';
@@ -168,7 +169,7 @@ export class Company extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    ctx.blockConcurrencyWhile(async () => { this.migrate(); migrateChase(this.sql); migrateOemMail(this.sql); migrateWarranty(this.sql); });
+    ctx.blockConcurrencyWhile(async () => { this.migrate(); migrateChase(this.sql); migrateOemMail(this.sql); migrateShipRead(this.sql); migrateWarranty(this.sql); });
   }
 
   // Transactions that block deleting the company from the console (masters and settings do not count).
@@ -487,7 +488,7 @@ export class Company extends DurableObject {
       draftUpdate: 'edit', draftDelete: 'edit', draftCount: 'read', bulkPhotosSet: 'admin',
       draftConfigPhotos: 'edit', draftConfigSave: 'edit', configReadSet: 'admin',
       // printer conversions / upgrades
-      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convZohoItems: 'edit', convZohoSerials: 'edit', convZohoPlan: 'edit', convZohoPost: 'admin', wrSettings: 'admin', wrSave: 'admin', wrSyncNow: 'admin', wrScheduled: 'system', wrCheck: 'edit', wrCustomerDevices: 'edit', zohoCustomerSearch: 'edit', zohoCustomerImport: 'edit', oemMailSettings: 'admin', oemMailSave: 'admin', oemMailLog: 'edit', oemMailCheckNow: 'edit', oemMailStatus: 'edit', oemMailAssign: 'edit', oemMailRun: 'system', assistStatus: 'read', assistSettings: 'admin', assistSave: 'admin', assistBegin: 'read', assistResolve: 'read', assistDone: 'read', convZohoRefresh: 'edit', convZohoRequest: 'edit', convZohoCancel: 'edit', zwbSettings: 'read', zwbSave: 'admin', zwbLocations: 'admin', convVendorAdd: 'edit', reportData: 'manage', reportNow: 'manage', dashCharts: 'read', reportSettingsSave: 'admin', reportMonthlyMail: 'system',
+      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convZohoItems: 'edit', convZohoSerials: 'edit', convZohoPlan: 'edit', convZohoPost: 'admin', wrSettings: 'admin', wrSave: 'admin', wrSyncNow: 'admin', wrScheduled: 'system', wrCheck: 'edit', wrCustomerDevices: 'edit', zohoCustomerSearch: 'edit', zohoCustomerImport: 'edit', oemMailSettings: 'admin', oemMailSave: 'admin', oemMailLog: 'edit', oemMailCheckNow: 'edit', oemMailStatus: 'edit', oemMailAssign: 'edit', oemMailRun: 'system', dcReadNow: 'edit', dcReadRun: 'system', dcReadNotifyTo: 'system', autoChangeList: 'edit', autoChangeUndo: 'admin', assistStatus: 'read', assistSettings: 'admin', assistSave: 'admin', assistBegin: 'read', assistResolve: 'read', assistDone: 'read', convZohoRefresh: 'edit', convZohoRequest: 'edit', convZohoCancel: 'edit', zwbSettings: 'read', zwbSave: 'admin', zwbLocations: 'admin', convVendorAdd: 'edit', reportData: 'manage', reportNow: 'manage', dashCharts: 'read', reportSettingsSave: 'admin', reportMonthlyMail: 'system',
       convEmailDefaults: 'edit', convEmailBuild: 'edit', convEmailRecord: 'edit', convAck: 'edit', convDelete: 'manage',
       // manage: Admin and Manager (masters, import)
       saveMaster: 'manage', deleteMaster: 'manage', importTickets: 'manage', importCustomers: 'manage',
@@ -1601,4 +1602,4 @@ export function parseLooseDate(v) {
   return { date, ms };
 }
 
-Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods, oemMailMethods, warrantyMethods, reportsMethods);
+Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods, oemMailMethods, shipReadMethods, warrantyMethods, reportsMethods);
