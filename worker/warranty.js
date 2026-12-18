@@ -26,6 +26,8 @@ export function migrateWarranty(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS sales_serials (serial_norm TEXT PRIMARY KEY, serial TEXT, invoice_id TEXT, invoice_no TEXT, invoice_date TEXT,
     customer_name TEXT, customer_zoho_id TEXT, item_name TEXT, sku TEXT, synced_at INTEGER)`);
   sql.exec('CREATE TABLE IF NOT EXISTS sales_invoices_seen (invoice_id TEXT PRIMARY KEY, invoice_date TEXT, at INTEGER)');
+  // RMAs the warranty check stopped (for the Warranty report). Kept from Dec 2026 on.
+  sql.exec('CREATE TABLE IF NOT EXISTS warranty_blocks (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, serial TEXT, model TEXT, part TEXT, customer TEXT, reason TEXT)');
   const has = sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'tickets'").toArray().length;
   if (has) {
     const cols = sql.exec('PRAGMA table_info(tickets)').toArray().map((c) => c.name);
@@ -70,6 +72,19 @@ export function standardCover(rules, sale, t, today = istToday()) {
   }
   if (today > end) why.unshift(`Standard warranty ended on ${dmy(end)} (invoice ${sale.invoice_no || ''} dated ${dmy(sale.invoice_date)}).`);
   return { ok: why.length === 0, end, rule, kind, bluebird: blue, reasons: why };
+}
+
+// Short reason for the Warranty report.
+export function blockReason(r) {
+  if (/not found/i.test(r)) return 'Serial not in sales invoices';
+  if (/ended/i.test(r)) return 'Warranty ended';
+  if (/km/i.test(r)) return 'Over the km limit';
+  if (/mileage/i.test(r)) return 'Mileage not entered';
+  if (/unauthorised/i.test(r)) return 'Opened / repaired by others (T&C)';
+  if (/white spots|scratches/i.test(r)) return 'Head damage (T&C)';
+  if (/label/i.test(r)) return 'Serial label missing (T&C)';
+  if (/breakage|physical/i.test(r)) return 'Breakage (BlueBird)';
+  return r.slice(0, 60) || 'Other';
 }
 
 export const warrantyMethods = {
@@ -187,6 +202,14 @@ export const warrantyMethods = {
       customer: cust, cover };
   },
 
+  wrBlockLog(v, reasons) {
+    try {
+      migrateWarranty(this.sql);
+      this.sql.exec('INSERT INTO warranty_blocks (at, serial, model, part, customer, reason) VALUES (?, ?, ?, ?, ?, ?)',
+        Date.now(), v.printer_sn || '', v.printer_model || '', v.faulty_part || '', v.customer_company || '', blockReason(reasons[0] || ''));
+    } catch { /* the block still happens */ }
+  },
+
   // Called while creating an RMA (no care pack for the serial). Blocks when out of cover; returns the fields to store.
   wrEnsure(v) {
     const cfg = this.wrCfg();
@@ -194,13 +217,14 @@ export const warrantyMethods = {
     const spare = this.wrSpareHeadSale(v.faulty_part, v.faulty_part_sn, v.printer_sn);
     if (spare) {
       const c = standardCover(cfg.rules, spare, { ...v, spare_head: true, terms: cfg.terms });
-      if (!c.ok) throw err(409, `RMA blocked — spare print head out of warranty: ${c.reasons.join(' ')}`);
+      if (!c.ok) { this.wrBlockLog(v, c.reasons); throw err(409, `RMA blocked — spare print head out of warranty: ${c.reasons.join(' ')}`); }
       return { cover_type: 'standard', warranty_invoice_no: spare.invoice_no, warranty_invoice_date: spare.invoice_date, warranty_end: c.end, physical_damage: Number(v.physical_damage) === 1 ? 1 : 0, ...(cfg.terms ? { tc_opened: Number(v.tc_opened) === 1 ? 1 : 0, tc_head_damage: Number(v.tc_head_damage) === 1 ? 1 : 0, tc_label: Number(v.tc_label) === 1 ? 1 : 0 } : {}) };
     }
     const sale = this.one('SELECT * FROM sales_serials WHERE serial_norm = ?', snNorm(v.printer_sn));
+    if (!sale) { this.wrBlockLog(v, ['Serial not found in sales invoices']); }
     if (!sale) throw err(409, `RMA blocked: serial ${v.printer_sn} is not in the care pack register or in Zoho sales invoices. Enter the sales invoice number on the form to check its standard warranty.`);
     const c = standardCover(cfg.rules, sale, { ...v, terms: cfg.terms });
-    if (!c.ok) throw err(409, `RMA blocked — out of standard warranty: ${c.reasons.join(' ')}`);
+    if (!c.ok) { this.wrBlockLog(v, c.reasons); throw err(409, `RMA blocked — out of standard warranty: ${c.reasons.join(' ')}`); }
     return { cover_type: 'standard', warranty_invoice_no: sale.invoice_no, warranty_invoice_date: sale.invoice_date, warranty_end: c.end, physical_damage: Number(v.physical_damage) === 1 ? 1 : 0, ...(cfg.terms ? { tc_opened: Number(v.tc_opened) === 1 ? 1 : 0, tc_head_damage: Number(v.tc_head_damage) === 1 ? 1 : 0, tc_label: Number(v.tc_label) === 1 ? 1 : 0 } : {}) };
   },
 

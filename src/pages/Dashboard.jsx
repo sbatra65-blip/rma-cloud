@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { get, qs } from '../api.js';
 import { CoverNote } from './CarePackLink.jsx';
+import { BarChart } from '../charts.jsx';
 import { CompanyLogo, CountUp, ErrorPanel, FLOW, Icon, Link, SHORT, ShowToggle, Skeleton, Status, ago, can, navigate, useLoad, useShow } from '../ui.jsx';
 
 const STAGE_COLOR = {
@@ -45,6 +46,8 @@ export default function Dashboard({ user, boot }) {
           <span className="btn primary small dc-go">Review →</span>
         </Link>
       )}
+
+      <DashCharts />
 
       <section className="pipe" aria-labelledby="pipe-h">
         <div className="head">
@@ -196,6 +199,30 @@ function PrivacyNote({ p, user }) {
         <li><b>Nothing is hidden.</b> Every backup and every support download is listed for your Admins{admin ? '' : ' in Settings'}.</li>
       </ul>
       <p className="small">{admin && <><Link to="/settings#privacy">See data activity</Link> · </>}<a href="/privacy" target="_blank" rel="noopener">How we handle your data</a></p>
+    </section>
+  );
+}
+
+// Headline numbers and two small charts (last 6 months; open RMAs by stage).
+function DashCharts() {
+  const [c, setC] = useState(null);
+  useEffect(() => { get('/api/dashboard/charts').then(setC).catch(() => setC(false)); }, []);
+  if (!c) return null;
+  const k = c.kpi;
+  return (
+    <section aria-label="Charts" style={{ marginBottom: 16 }}>
+      <div className="kpis">
+        <div><span>Open RMAs</span><b>{k.open}</b></div>
+        <div><span>New this month</span><b>{k.newThisMonth}</b></div>
+        <div><span>Avg days to close (90 days)</span><b>{k.avgDays ?? '—'}</b></div>
+        <div><span>Parts late from OEM</span><b style={k.lateParts ? { color: 'var(--rust)' } : undefined}>{k.lateParts}</b></div>
+      </div>
+      <div className="chgrid">
+        <section className="panel"><h2>New vs closed</h2><p className="muted small" style={{ margin: 0 }}>Last 6 months</p>
+          <BarChart labels={c.months.map((m) => m.label)} series={[{ name: 'New', data: c.months.map((m) => m.new) }, { name: 'Closed', data: c.months.map((m) => m.closed) }]} height={180} /></section>
+        <section className="panel"><h2>Open RMAs by stage</h2><p className="muted small" style={{ margin: 0 }}>Where they are now</p>
+          <BarChart labels={c.stages.map((s) => s.label)} series={[{ name: 'Open', data: c.stages.map((s) => s.n) }]} horizontal /></section>
+      </div>
     </section>
   );
 }

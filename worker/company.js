@@ -12,6 +12,7 @@ import { chaseMethods, migrateChase } from './chase.js';
 import { convZohoMethods } from './convzoho.js';
 import { assistMethods } from './assist.js';
 import { migrateOemMail, oemMailMethods } from './oemmail.js';
+import { reportsMethods } from './reports.js';
 import { migrateWarranty, warrantyMethods } from './warranty.js';
 import { DurableObject } from 'cloudflare:workers';
 import { uuid } from './crypto.js';
@@ -486,7 +487,7 @@ export class Company extends DurableObject {
       draftUpdate: 'edit', draftDelete: 'edit', draftCount: 'read', bulkPhotosSet: 'admin',
       draftConfigPhotos: 'edit', draftConfigSave: 'edit', configReadSet: 'admin',
       // printer conversions / upgrades
-      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convZohoItems: 'edit', convZohoSerials: 'edit', convZohoPlan: 'edit', convZohoPost: 'admin', wrSettings: 'admin', wrSave: 'admin', wrSyncNow: 'admin', wrScheduled: 'system', wrCheck: 'edit', wrCustomerDevices: 'edit', zohoCustomerSearch: 'edit', zohoCustomerImport: 'edit', oemMailSettings: 'admin', oemMailSave: 'admin', oemMailLog: 'edit', oemMailCheckNow: 'edit', oemMailStatus: 'edit', oemMailAssign: 'edit', oemMailRun: 'system', assistStatus: 'read', assistSettings: 'admin', assistSave: 'admin', assistBegin: 'read', assistResolve: 'read', assistDone: 'read', convZohoRefresh: 'edit', convZohoRequest: 'edit', convZohoCancel: 'edit', zwbSettings: 'read', zwbSave: 'admin', zwbLocations: 'admin', convVendorAdd: 'edit',
+      convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convZohoItems: 'edit', convZohoSerials: 'edit', convZohoPlan: 'edit', convZohoPost: 'admin', wrSettings: 'admin', wrSave: 'admin', wrSyncNow: 'admin', wrScheduled: 'system', wrCheck: 'edit', wrCustomerDevices: 'edit', zohoCustomerSearch: 'edit', zohoCustomerImport: 'edit', oemMailSettings: 'admin', oemMailSave: 'admin', oemMailLog: 'edit', oemMailCheckNow: 'edit', oemMailStatus: 'edit', oemMailAssign: 'edit', oemMailRun: 'system', assistStatus: 'read', assistSettings: 'admin', assistSave: 'admin', assistBegin: 'read', assistResolve: 'read', assistDone: 'read', convZohoRefresh: 'edit', convZohoRequest: 'edit', convZohoCancel: 'edit', zwbSettings: 'read', zwbSave: 'admin', zwbLocations: 'admin', convVendorAdd: 'edit', reportData: 'manage', dashCharts: 'read', reportSettingsSave: 'admin', reportMonthlyMail: 'system',
       convEmailDefaults: 'edit', convEmailBuild: 'edit', convEmailRecord: 'edit', convAck: 'edit', convDelete: 'manage',
       // manage: Admin and Manager (masters, import)
       saveMaster: 'manage', deleteMaster: 'manage', importTickets: 'manage', importCustomers: 'manage',
@@ -1600,4 +1601,4 @@ export function parseLooseDate(v) {
   return { date, ms };
 }
 
-Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods, oemMailMethods, warrantyMethods);
+Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods, oemMailMethods, warrantyMethods, reportsMethods);

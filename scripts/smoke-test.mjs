@@ -1363,6 +1363,31 @@ console.log('Standard warranty');
   } finally { zm.kill(); }
 }
 
+// ---- Reports and charts ----
+console.log('Reports and charts');
+{
+  const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+  r = await owner('GET', `/api/reports/data?from=2020-01-01&to=${today}`);
+  ok(r.status === 200 && r.data.total > 0 && r.data.failures.models.length && r.data.summary.months.length, 'report data: failures, summary', JSON.stringify(r.data).slice(0, 300));
+  ok(r.data.failures.repeats.some((x) => x.n >= 2), 'repeat failures found (printer with 2+ RMAs)', JSON.stringify(r.data.failures.repeats.slice(0, 3)));
+  ok(r.data.heads.total > 0 && r.data.heads.hist.length === 7 && typeof r.data.heads.spare === 'number', 'print head report: claims, km buckets, spare heads', JSON.stringify(r.data.heads).slice(0, 300));
+  ok(r.data.warranty.blocked >= 1 && r.data.warranty.reasons.length >= 1 && r.data.warranty.standard >= 1, 'warranty report: standard cover and blocked reasons', JSON.stringify(r.data.warranty).slice(0, 400));
+  ok(r.data.customers.length && r.data.customers[0].rmas >= 1, 'customer report', JSON.stringify(r.data.customers.slice(0, 2)));
+  ok(r.data.conversions.rows.length >= 1 && r.data.conversions.pairs.length >= 1, 'conversions report', JSON.stringify(r.data.conversions).slice(0, 300));
+  ok(r.data.hasSales && r.data.failures.models.some((m) => m.sold !== null), 'units sold read from the sales register', JSON.stringify(r.data.failures.models.slice(0, 4)));
+  r = await owner('GET', '/api/reports/data?from=2026-12-10&to=2026-12-01');
+  ok(r.status === 422, 'start after end is refused');
+  r = await ravi('GET', '/api/reports/data');
+  ok(r.status === 403 || r.status === 401, 'reports are for Admins and Managers', JSON.stringify(r.data).slice(0, 100));
+  r = await owner('GET', '/api/dashboard/charts');
+  ok(r.status === 200 && r.data.months.length === 6 && r.data.stages.length === 6 && typeof r.data.kpi.open === 'number', 'dashboard charts', JSON.stringify(r.data).slice(0, 300));
+  r = await owner('PUT', '/api/reports/settings', { monthly: true });
+  ok(r.status === 200 && r.data.monthlyMail === true, 'monthly summary email turned on');
+  r = await owner('GET', '/api/reports/data');
+  ok(r.data.monthlyMail === true, 'setting kept');
+  await owner('PUT', '/api/reports/settings', { monthly: false });
+}
+
 // ---- Voice / text commands (Claude + Sarvam stand-ins) ----
 console.log('Voice and text commands');
 {

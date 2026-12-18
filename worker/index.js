@@ -942,6 +942,9 @@ async function handle(request, env, ctx) {
     const q = url.searchParams;
     return respond(await ccall(env, user, 'wrCheck', { sn: q.get('sn'), invoiceNo: q.get('invoice'), part: q.get('part'), partSn: q.get('psn'), tph: q.get('tph'), printerMileage: q.get('pm'), damage: q.get('damage') === '1', model: q.get('model'), opened: q.get('opened') === '1', headDamage: q.get('hd') === '1', label: q.get('label') === '1' }));
   }
+  if (path === '/api/reports/data' && method === 'GET') return respond(await ccall(env, user, 'reportData', { from: url.searchParams.get('from'), to: url.searchParams.get('to') }));
+  if (path === '/api/reports/settings' && method === 'PUT') return respond(await ccall(env, user, 'reportSettingsSave', await body(request)));
+  if (path === '/api/dashboard/charts' && method === 'GET') return respond(await ccall(env, user, 'dashCharts', {}));
   if (path === '/api/warranty/customer-devices' && method === 'GET') return respond(await ccall(env, user, 'wrCustomerDevices', { customerId: url.searchParams.get('customer') }));
   if (path === '/api/zoho/customers' && method === 'GET') return respond(await ccall(env, user, 'zohoCustomerSearch', { q: url.searchParams.get('q') }));
   if (path === '/api/zoho/customers/import' && method === 'POST') { const b = await body(request); return respond(await ccall(env, user, 'zohoCustomerImport', { id: b.id })); }
@@ -1681,6 +1684,19 @@ async function runInvoiceRead(env) {
   }
 }
 
+// On the 1st of the month (IST): last month's RMA summary to each company's Admins and Managers, where turned on.
+async function runMonthlySummary(env) {
+  const companies = await dcall(env, 'reminderRecipients', {});
+  for (const c of companies) {
+    const sys = { userId: null, name: 'System', role: 'System', companyId: c.companyId, companyName: c.name, ticketPrefix: c.ticketPrefix };
+    try {
+      const m = await ccall(env, sys, 'reportMonthlyMail', { companyName: c.name });
+      if (!m) continue;
+      for (const p of c.people) await companyMail(env, c.companyId, { to: p.email, subject: m.subject, html: m.html }, { companyName: c.name });
+    } catch (e) { console.error('monthly summary', c.code, e); }
+  }
+}
+
 async function runReminders(env, appUrl) {
   const appName = env.APP_NAME || 'TrackMyRMA';
   const companies = await dcall(env, 'reminderRecipients', {});
@@ -1766,6 +1782,7 @@ export default {
       const appUrl = env.APP_URL || (await dcall(env, 'appUrl', {})) || 'https://rma-cloud.workers.dev';
       await runReminders(env, appUrl);
       await runBackups(env, appUrl);
+      if (new Date(Date.now() + 5.5 * 3600e3).getUTCDate() === 1) await runMonthlySummary(env);
     })());
   },
 };
