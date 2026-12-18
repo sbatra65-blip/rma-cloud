@@ -57,7 +57,8 @@ export default function OemEmails({ embedded = false }) {
                       {r.choices.map((c) => <option key={c.id} value={c.id}>{c.ticket_no} · {c.faulty_part || 'part'} · {new Date(c.created_at).toLocaleDateString('en-IN')}{c.oem_rma_number ? ` · OEM RMA ${c.oem_rma_number}` : ''}</option>)}
                     </select>
                     <button type="button" className="btn primary small" disabled={busy === `a${r.key}`} onClick={() => assign(r.key)}>{busy === `a${r.key}` ? 'Applying…' : 'Apply'}</button>
-                  </div>}</td>
+                  </div>}
+                  {(() => { const c = r.choices?.find((x) => String(x.id) === String(pick[r.key])); return c?.oem_rma_number && r.case_no ? <div className="muted small" style={{ marginTop: 4 }}>Its OEM RMA {c.oem_rma_number} will be replaced by case {r.case_no}.</div> : null; })()}</td>
               </tr>)) : <tr><td colSpan={5} className="muted">{only ? 'Nothing needs you.' : 'No emails read yet.'}</td></tr>}</tbody>
           </table></div>
         )}

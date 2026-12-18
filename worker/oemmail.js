@@ -140,6 +140,7 @@ export const oemMailMethods = {
   },
   oemMailLog(user, { limit = 100 } = {}) {
     migrateOemMail(this.sql);
+    try { this.oemMailRecheck(); } catch { /* the log still shows */ }
     const rows = this.all('SELECT key, at, source, received_at, subject, case_no, serial, ticket_id, ticket_no, result, detail, candidates FROM oem_mail_log ORDER BY at DESC LIMIT ?', Math.min(500, Number(limit) || 100));
     // RMAs a person can choose from, for emails that could not be placed.
     for (const r of rows) {
@@ -197,8 +198,16 @@ export const oemMailMethods = {
     // What was read, kept in the log so a person can apply it to the right RMA later (no email text is kept).
     const parsed = { caseNo: sub.caseNo, serial: sub.serial || null, part: sub.part || null, kind: body.kind || null, via: body.via || null, awb: body.awb || null,
       shipDate: body.shipDate || null, from: body.from, notes: body.notes, receivedAt: mail.receivedAt || null, subject: String(mail.subject).slice(0, 200) };
+    return this.oemMailMatch(parsed);
+  },
+
+  // Finds the RMA for what an email said (case number first, then the printer serial in the subject) and applies it.
+  oemMailMatch(parsed) {
+    const sub = parsed;
     const open = "status NOT IN ('CLOSED','CLOSED_RETURNED','DISPATCHED_TO_CUSTOMER')";
-    let t = this.one(`SELECT * FROM tickets WHERE oem_rma_number = ? COLLATE NOCASE AND ${open} ORDER BY created_at DESC LIMIT 1`, sub.caseNo);
+    // Case numbers match with or without leading zeros (00772880 = 772880).
+    let t = this.one(`SELECT * FROM tickets WHERE (oem_rma_number = ? COLLATE NOCASE OR (ltrim(oem_rma_number, '0') = ? AND ? != '')) AND ${open} ORDER BY created_at DESC LIMIT 1`,
+      sub.caseNo, caseKey(sub.caseNo), caseKey(sub.caseNo));
     if (!t && sub.serial) {
       const cands = this.all(`SELECT * FROM tickets WHERE printer_sn_norm = ? AND ${open} ORDER BY created_at DESC`, sub.serial);
       const isHead = (p) => /head|tph/i.test(String(p || ''));
@@ -206,7 +215,7 @@ export const oemMailMethods = {
       const byPart = free.filter((c) => (isHead(sub.part) ? isHead(c.faulty_part) : String(c.faulty_part || '').toLowerCase().includes(String(sub.part || '').toLowerCase().slice(0, 5))));
       t = byPart.length === 1 ? byPart[0] : (!byPart.length && free.length === 1 ? free[0] : null);
       if (!t && cands.length) {
-        const other = cands.find((c) => c.oem_rma_number && c.oem_rma_number !== sub.caseNo);
+        const other = cands.find((c) => c.oem_rma_number && !sameCase(c.oem_rma_number, sub.caseNo));
         if (other && cands.length === 1) return { result: 'check', detail: `${other.ticket_no} already has OEM RMA ${other.oem_rma_number}; the email says case ${sub.caseNo}. Not changed.`, ticket: other, parsed };
         const pool = (byPart.length > 1 ? byPart : free.length ? free : cands);
         return { result: 'check', detail: `${pool.length} open RMAs for ${sub.serial}: choose the one for case ${sub.caseNo}. Not changed yet.`, candidates: pool.map((c) => c.id), parsed };
@@ -229,8 +238,14 @@ export const oemMailMethods = {
       }
       done.push(`OEM RMA ${p.caseNo}`);
       t = this.one('SELECT * FROM tickets WHERE id = ?', t.id);
-    } else if (t.oem_rma_number !== p.caseNo) {
-      return { result: 'check', detail: `${t.ticket_no} already has OEM RMA ${t.oem_rma_number}; the email says case ${p.caseNo}. Not changed.`, ticket: t };
+    } else if (!sameCase(t.oem_rma_number, p.caseNo)) {
+      if (!who.replaceCase) return { result: 'check', detail: `${t.ticket_no} already has OEM RMA ${t.oem_rma_number}; the email says case ${p.caseNo}. Not changed.`, ticket: t };
+      // A person chose this RMA for the email: the email's case number replaces the old one (kept in the history).
+      const old = t.oem_rma_number;
+      this.sql.exec('UPDATE tickets SET oem_rma_number = ?, updated_at = ?, updated_by = ? WHERE id = ?', p.caseNo, Date.now(), who.name, t.id);
+      this.event(t.id, who, 'OEM RMA # changed from email', `${old} → ${p.caseNo}`);
+      done.push(`OEM RMA ${old} → ${p.caseNo}`);
+      t = this.one('SELECT * FROM tickets WHERE id = ?', t.id);
     }
     if (p.kind && t.status !== 'GOODS_RECEIVED_FROM_OEM') {
       // Expected arrival: ship date (or the email date) + days for India / abroad from Company settings.
@@ -267,7 +282,7 @@ export const oemMailMethods = {
     if (!t) throw err(404, 'Choose an RMA.');
     if (['CLOSED', 'CLOSED_RETURNED', 'DISPATCHED_TO_CUSTOMER'].includes(t.status)) throw err(422, `${t.ticket_no} is already finished.`);
     if (p.serial && t.printer_sn_norm !== p.serial) throw err(422, `${t.ticket_no} is for printer ${t.printer_sn}, not ${p.serial}.`);
-    const r = this.oemMailApplyTo(t, p, { name: user.name, email: user.email, role: user.role });
+    const r = this.oemMailApplyTo(t, p, { name: user.name, email: user.email, role: user.role, replaceCase: true });
     this.sql.exec('UPDATE oem_mail_log SET result = ?, detail = ?, ticket_id = ?, ticket_no = ? WHERE key = ?',
       r.result, `${r.detail} (RMA chosen by ${user.name})`.slice(0, 500), t.id, t.ticket_no, row.key);
     // Other emails of the same case waiting for a choice go to the same RMA.
@@ -275,7 +290,7 @@ export const oemMailMethods = {
     for (const o of same) {
       let q; try { q = JSON.parse(o.parsed || 'null'); } catch { q = null; }
       if (!q) continue;
-      const r2 = this.oemMailApplyTo(this.one('SELECT * FROM tickets WHERE id = ?', t.id), q, { name: user.name, email: user.email, role: user.role });
+      const r2 = this.oemMailApplyTo(this.one('SELECT * FROM tickets WHERE id = ?', t.id), q, { name: user.name, email: user.email, role: user.role, replaceCase: true });
       this.sql.exec('UPDATE oem_mail_log SET result = ?, detail = ?, ticket_id = ?, ticket_no = ? WHERE key = ?', r2.result, `${r2.detail} (same case, RMA chosen by ${user.name})`.slice(0, 500), t.id, t.ticket_no, o.key);
     }
     this.audit(user, 'oem_mail_assign', 'ticket', t.id, { case: p.caseNo, ticket_no: t.ticket_no });
@@ -291,6 +306,7 @@ export const oemMailMethods = {
       const h = ist.getUTCHours(); const day = ist.getUTCDay();
       if (day === 0 || h < 10 || h > 18) return { skipped: 'outside 10 am–6 pm Mon–Sat' };
     }
+    this.oemMailRecheck();
     const since = Math.max(Date.now() - 7 * 86400000, (cfg.last?.at || 0) - 86400000);
     const { mails, problems } = await this.oemMailCollect(cfg, since);
     const counts = { read: 0, updated: 0, check: 0, skipped: 0 };
@@ -310,8 +326,28 @@ export const oemMailMethods = {
     this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('oemmail:last', ?)", JSON.stringify(last));
     return last;
   },
+  // Emails still waiting ("check" / "no match") are tried again from what was read, so a fixed RMA or a new RMA is picked up.
+  oemMailRecheck() {
+    migrateOemMail(this.sql);
+    const rows = this.all("SELECT key, parsed, result, detail FROM oem_mail_log WHERE result IN ('check','no match') AND parsed IS NOT NULL ORDER BY received_at");
+    let fixed = 0;
+    for (const row of rows) {
+      let p; try { p = JSON.parse(row.parsed); } catch { continue; }
+      if (!p?.caseNo) continue;
+      let r; try { r = this.oemMailMatch(p); } catch (e) { continue; }
+      if (r.result === row.result && String(r.detail || '') === String(row.detail || '')) continue;
+      this.sql.exec('UPDATE oem_mail_log SET result = ?, detail = ?, ticket_id = ?, ticket_no = ?, candidates = ? WHERE key = ?',
+        r.result, String(r.detail || '').slice(0, 500), r.ticket?.id || null, r.ticket?.ticket_no || null, r.candidates ? JSON.stringify(r.candidates) : null, row.key);
+      if (r.result !== 'check' && r.result !== 'no match') fixed++;
+    }
+    return fixed;
+  },
   oemMailStatus() { const c = this.oemMailCfg(); return { on: c.on, last: c.last }; },
   async oemMailCheckNow(user) { return this.oemMailRun({ force: true, user }); },
 };
+
+// Case numbers compare without leading zeros or spaces: "00772880" and "772880" are the same case.
+function caseKey(v) { return String(v || '').trim().replace(/^0+/, '').toUpperCase(); }
+function sameCase(a, b) { return caseKey(a) !== '' && caseKey(a) === caseKey(b); }
 
 export { htmlToText };

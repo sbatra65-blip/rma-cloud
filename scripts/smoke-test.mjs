@@ -1237,12 +1237,26 @@ console.log('OEM case emails');
     ok(amb?.result === 'check' && amb.choices.length === 2 && amb.choices.every((c) => [m3.id, m4.id].includes(c.id)), 'unclear email: both RMAs offered to choose from', JSON.stringify(amb));
     r = await owner('POST', '/api/oem-mail/assign', { key: amb.key, ticketId: m1.id });
     ok(r.status === 422 && /not T6EV9990001/.test(r.data.error || ''), 'cannot apply to an RMA of another printer', JSON.stringify(r.data));
+    // m4 already carries another OEM RMA #: choosing it for this email replaces the number (old one kept in history)
+    r = await owner('POST', `/api/rma/${m4.id}/action`, { action: 'oem_rma', data: { oem_rma_number: '42' } });
+    ok(r.status === 200 && r.data.ticket.oem_rma_number === '42', 'm4 given another OEM RMA #', JSON.stringify(r.data).slice(0, 200));
     r = await owner('POST', '/api/oem-mail/assign', { key: amb.key, ticketId: m4.id });
     ok(r.status === 200 && r.data.rows.find((x) => x.key === amb.key)?.result === 'updated', 'chosen RMA updated from the log', JSON.stringify(r.data.rows?.find((x) => x.key === amb.key)));
     const t4 = (await owner('GET', `/api/rma/${m4.id}`)).data.ticket;
     ok(t4.oem_rma_number === '00788888' && t4.status === 'OEM_PART_SHIPPED' && t4.oem_ship_via === 'R-Logic', 'case and R-Logic applied to the chosen RMA', JSON.stringify(t4).slice(0, 200));
     r = await owner('POST', '/api/oem-mail/assign', { key: amb.key, ticketId: m3.id });
     ok(r.status === 409, 'an applied email cannot be applied again');
+    const ev4 = (await owner('GET', `/api/rma/${m4.id}`)).data;
+    ok(JSON.stringify(ev4).includes('42 → 00788888'), 'replaced OEM RMA # kept in the history', JSON.stringify(ev4.events || ev4).slice(0, 300));
+    // An RMA saved with the case number without leading zeros (779999) matches the email's case 00779999
+    r = await owner('POST', '/api/rma', { ticket: { ...base, printer_model: 'TE210', printer_sn: 'TEBT9999XX', faulty_part: 'Head', faulty_part_sn: 'TPH-MAIL-5' } });
+    const m5 = r.data.ticket;
+    r = await owner('POST', `/api/rma/${m5.id}/action`, { action: 'oem_rma', data: { oem_rma_number: '779999' } });
+    ok(r.status === 200 && r.data.ticket.oem_rma_number === '779999', 'RMA saved with case number without zeros', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('GET', '/api/oem-mail/log');
+    const z = r.data.rows.find((x) => x.case_no === '00779999');
+    ok(z && !['check', 'no match'].includes(z.result) && z.ticket_id === m5.id && !z.choices.length, 'waiting email re-checked: 779999 = 00779999, nothing left to choose', JSON.stringify(z));
+    ok((await owner('GET', `/api/rma/${m5.id}`)).data.ticket.oem_rma_number === '779999', 'zeros-only difference does not change the saved number');
     r = await owner('GET', '/api/oem-mail/status');
     ok(r.status === 200 && r.data.last?.at, 'staff page status (last check) available');
     r = await owner('GET', '/api/settings');
