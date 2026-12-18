@@ -1180,8 +1180,8 @@ async function sendBackup(env, user, appUrl, to, how) {
 }
 
 const DAILY_CRON = '30 3 * * *';
-// One trigger (the account's cron limit): 8 am IST reads sales invoices; 10 am – 6 pm IST reads OEM emails. Monday to Saturday.
-const MAIL_CRON = '30 2,4-12 * * 1-6';
+const MAIL_CRON = '30 4-12 * * 1-6'; // every hour 10 am – 6 pm IST, Monday to Saturday
+const INVOICE_CRON = '30 2 * * *'; // 8 am IST every day: read new sales invoices for the standard warranty
 
 async function runBackups(env, appUrl) {
   const companies = await dcall(env, 'reminderRecipients', {});
@@ -1760,9 +1760,8 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async () => {
       // 02:00-05:00 IST: offsite backup runs; 09:00 IST: reminders and emailed backups.
-      // '30 2 * * *' is not a deployed trigger; it lets the local test run the 8 am invoice read directly.
-      if (event.cron === '30 2 * * *') return void (await runInvoiceRead(env));
-      if (event.cron === MAIL_CRON) return void (new Date(event.scheduledTime || Date.now()).getUTCHours() === 2 ? await runInvoiceRead(env) : await runOemMail(env));
+      if (event.cron === INVOICE_CRON) return void (await runInvoiceRead(env));
+      if (event.cron === MAIL_CRON) return void (await runOemMail(env));
       if (event.cron && event.cron !== DAILY_CRON) return void (await runOffsite(env, { how: 'scheduled' }));
       const appUrl = env.APP_URL || (await dcall(env, 'appUrl', {})) || 'https://rma-cloud.workers.dev';
       await runReminders(env, appUrl);
