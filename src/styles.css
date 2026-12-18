@@ -134,9 +134,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: -0.01em; text-decoration: none; min-width: 0; }
 .brand svg { flex: none; }
 .brand .co { display: grid; line-height: 1.15; min-width: 0; }
-.brand .co small { font-weight: 600; font-size: 0.74rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 5px; color: #0f766e; letter-spacing: 0.01em; }
-:root[data-theme='dark'] .brand .co small { color: #5eead4; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .brand .co small { color: #5eead4; } }
+.brand .co small { font-weight: 700; font-size: 0.9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 5px; color: #0d9488; letter-spacing: 0.01em; }
+:root[data-theme='dark'] .brand .co small { color: #2dd4bf; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .brand .co small { color: #2dd4bf; } }
 main { width: 100%; max-width: 1180px; margin: 0 auto; padding: 16px 16px 112px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 6px 0 16px; flex-wrap: wrap; }
 .page-head p { margin-top: 4px; }
