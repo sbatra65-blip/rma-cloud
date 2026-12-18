@@ -63,6 +63,7 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
   const [wr, setWr] = useState(null); // standard warranty check result
   const [wrInv, setWrInv] = useState('');
   const [damage, setDamage] = useState(false);
+  const [tc, setTc] = useState({ opened: false, hd: false, label: false }); // invoice terms & conditions answers
   const [cpAdd, setCpAdd] = useState({ reason: '', batchId: '' });
   const [headReason, setHeadReason] = useState({});
   const [snNote, setSnNote] = useState({});
@@ -161,10 +162,10 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
   const wrOn = !editing && (!!boot.settings?.warranty_on || !!boot.settings?.zoho_connected);
   const wrEnforced = !!boot.settings?.warranty_on;
   const p0 = parts[0] || {};
-  const wrKey = JSON.stringify([f.printer_sn, p0.faulty_part, p0.faulty_part_sn, p0.tph_mileage, f.printer_mileage, damage, f.printer_model, cover === false]);
+  const wrKey = JSON.stringify([f.printer_sn, p0.faulty_part, p0.faulty_part_sn, p0.tph_mileage, f.printer_mileage, damage, tc, f.printer_model, cover === false]);
   const checkWarranty = (inv) => {
     if (!wrOn || cover !== false || f.printer_sn.trim().length < 4) { setWr(null); return; }
-    const q = new URLSearchParams({ sn: f.printer_sn, part: p0.faulty_part || '', psn: p0.faulty_part_sn || '', tph: p0.tph_mileage ?? '', pm: f.printer_mileage ?? '', damage: damage ? '1' : '0', model: f.printer_model || '', invoice: inv || '' });
+    const q = new URLSearchParams({ sn: f.printer_sn, part: p0.faulty_part || '', psn: p0.faulty_part_sn || '', tph: p0.tph_mileage ?? '', pm: f.printer_mileage ?? '', damage: damage ? '1' : '0', model: f.printer_model || '', invoice: inv || '', opened: tc.opened ? '1' : '0', hd: tc.hd ? '1' : '0', label: tc.label ? '1' : '0' });
     get(`/api/warranty/check?${q}`).then((r) => { setWr(r); if (r.found && !r.spareHead && r.sale?.invoice_date) setF((x) => (x.purchase_date ? x : { ...x, purchase_date: r.sale.invoice_date })); }).catch((e) => setWr({ found: false, problem: e.message }));
   };
   useEffect(() => { const t = setTimeout(() => checkWarranty(''), 500); return () => clearTimeout(t); }, [wrKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -314,7 +315,7 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
         setBusy(`Raising ${i + 1} of ${parts.length}…`);
         const p = parts[i];
         const body = {
-          ticket: { ...f, category_id: f.category_id || defaultCat?.id || '', ...strip(p), physical_damage: damage ? 1 : 0 },
+          ticket: { ...f, category_id: f.category_id || defaultCat?.id || '', ...strip(p), physical_damage: damage ? 1 : 0, tc_opened: tc.opened ? 1 : 0, tc_head_damage: tc.hd ? 1 : 0, tc_label: tc.label ? 1 : 0 },
           headReason: headReason[p.key] || undefined,
           partSnNote: snNote[p.key] || undefined,
           overrideReason: override.on && dups[p.key]?.blocks?.length ? override.reason : undefined,
@@ -483,7 +484,7 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
           <Field label="Delivery to user date" error={errors.delivery_to_user_date}><input type="date" max={todayISO()} value={f.delivery_to_user_date} onChange={set('delivery_to_user_date')} /></Field>
         </div>
         <CoverNote cover={cover} />
-        {wrOn && cover === false && f.printer_sn.trim().length >= 4 && <WarrantyBox enforced={wrEnforced} wr={wr} inv={wrInv} setInv={setWrInv} onCheck={() => checkWarranty(wrInv)} damage={damage} setDamage={setDamage}
+        {wrOn && cover === false && f.printer_sn.trim().length >= 4 && <WarrantyBox enforced={wrEnforced} wr={wr} inv={wrInv} setInv={setWrInv} onCheck={() => checkWarranty(wrInv)} damage={damage} setDamage={setDamage} tc={tc} setTc={setTc} isHead={/head|tph/i.test(p0.faulty_part || '')}
           bluebird={!!wr?.cover?.bluebird || /blue\s*bird|bluebird|EF\d{3}|VF\d{3}|S\d{2}/i.test(f.printer_model || '')}
           customerSet={!!f.customer_id} onUseCustomer={async () => {
             try {
@@ -811,7 +812,7 @@ function ZohoCustomerFind({ onPick }) {
 }
 
 // Standard warranty result for a serial without a care pack.
-function WarrantyBox({ enforced, wr, inv, setInv, onCheck, damage, setDamage, bluebird, customerSet, onUseCustomer }) {
+function WarrantyBox({ enforced, wr, inv, setInv, onCheck, damage, setDamage, tc, setTc, isHead, bluebird, customerSet, onUseCustomer }) {
   const d = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
   return (
     <div className={`cfgpanel small ${wr?.found ? (wr.cover.ok ? 'ok' : 'bad') : ''}`} style={{ marginTop: 10 }}>
@@ -832,6 +833,12 @@ function WarrantyBox({ enforced, wr, inv, setInv, onCheck, damage, setDamage, bl
         </div>
       </>}
       {bluebird && <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={damage} onChange={(e) => setDamage(e.target.checked)} /> Physical damage / breakage (not covered by BlueBird standard warranty)</label>}
+      {wr?.found && wr.terms && <fieldset style={{ marginTop: 8, border: 0, padding: 0 }}>
+        <legend className="small"><b>Terms &amp; conditions check</b> — tick only if true</legend>
+        <label className="check"><input type="checkbox" checked={tc.opened} onChange={(e) => setTc({ ...tc, opened: e.target.checked })} /> Printer opened / repaired by an unauthorised company</label>
+        {isHead && <label className="check"><input type="checkbox" checked={tc.hd} onChange={(e) => setTc({ ...tc, hd: e.target.checked })} /> Print head has physical damage, white spots or scratches</label>}
+        <label className="check"><input type="checkbox" checked={tc.label} onChange={(e) => setTc({ ...tc, label: e.target.checked })} /> Original serial number label missing or damaged</label>
+      </fieldset>}
     </div>
   );
 }

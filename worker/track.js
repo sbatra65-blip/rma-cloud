@@ -95,6 +95,8 @@ export const trackMethods = {
       item: [t.printer_model, t.faulty_part && t.faulty_part !== 'Printer' ? t.faulty_part : null].filter(Boolean).join(' · '),
       serial: t.printer_sn || '', customer: t.customer_company || '', docket: t.status === 'DISPATCHED_TO_CUSTOMER' || step === 4 ? t.dispatch_docket || '' : '',
       updatedAt: t.updated_at,
+      terms: this.one("SELECT value FROM meta WHERE key = 'warranty:terms'")?.value === '1'
+        ? 'Warranty covers manufacturing defects only. The OEM may take 7–30 days for repair / RMA / replacement, and the OEM\'s decision is final and binding.' : '',
     };
   },
 

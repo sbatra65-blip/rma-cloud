@@ -31,6 +31,7 @@ export function migrateWarranty(sql) {
     const cols = sql.exec('PRAGMA table_info(tickets)').toArray().map((c) => c.name);
     for (const c of ['cover_type', 'warranty_invoice_no', 'warranty_invoice_date', 'warranty_end']) if (!cols.includes(c)) sql.exec(`ALTER TABLE tickets ADD COLUMN ${c} TEXT`);
     if (!cols.includes('physical_damage')) sql.exec('ALTER TABLE tickets ADD COLUMN physical_damage INTEGER');
+    for (const c of ['tc_opened', 'tc_head_damage', 'tc_label']) if (!cols.includes(c)) sql.exec(`ALTER TABLE tickets ADD COLUMN ${c} INTEGER`);
   }
 }
 
@@ -61,6 +62,12 @@ export function standardCover(rules, sale, t, today = istToday()) {
     else if (m / 1000 > r.platenKm) why.push(`Printer has run ${(m / 1000).toFixed(1)} km; platen roller warranty covers up to ${r.platenKm} km.`);
   }
   if (blue && Number(t.physical_damage) === 1) why.push('Breakage / physical damage is not covered by BlueBird standard warranty.');
+  // Invoice terms & conditions (when turned on in the warranty settings).
+  if (t.terms) {
+    if (Number(t.tc_opened) === 1) why.push('Warranty void: printer opened / repaired by an unauthorised company (terms & conditions 1).');
+    if (!blue && isHead(part) && Number(t.tc_head_damage) === 1) why.push('No warranty on print heads with physical damage, white spots or scratches (terms & conditions 1).');
+    if (Number(t.tc_label) === 1) why.push('No warranty without the original, undamaged serial number label (terms & conditions 1).');
+  }
   if (today > end) why.unshift(`Standard warranty ended on ${dmy(end)} (invoice ${sale.invoice_no || ''} dated ${dmy(sale.invoice_date)}).`);
   return { ok: why.length === 0, end, rule, kind, bluebird: blue, reasons: why };
 }
@@ -72,7 +79,7 @@ export const warrantyMethods = {
     let rules = {}; try { rules = JSON.parse(g('rules', '{}')); } catch { rules = {}; }
     let last = null; try { last = JSON.parse(g('last', 'null')); } catch { last = null; }
     const n = this.one('SELECT COUNT(*) AS n, MIN(invoice_date) AS a, MAX(invoice_date) AS b FROM sales_serials');
-    return { on: g('on') === '1', rules: { ...DEFAULT_RULES, ...rules }, syncedTo: g('synced_to') || null, last, register: { serials: n.n, from: n.a, to: n.b } };
+    return { on: g('on') === '1', terms: g('terms') === '1', rules: { ...DEFAULT_RULES, ...rules }, syncedTo: g('synced_to') || null, last, register: { serials: n.n, from: n.a, to: n.b } };
   },
   wrSettings() { return this.wrCfg(); },
   wrSave(user, b = {}) {
@@ -84,8 +91,8 @@ export const warrantyMethods = {
       r[k] = Math.round(v * 10) / 10;
     }
     const set = (k, v) => this.sql.exec('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', `warranty:${k}`, String(v));
-    set('on', b.on ? '1' : '0'); set('rules', JSON.stringify(r));
-    this.audit(user, 'warranty_settings', 'settings', null, { on: !!b.on, ...r });
+    set('on', b.on ? '1' : '0'); set('rules', JSON.stringify(r)); set('terms', b.terms ? '1' : '0');
+    this.audit(user, 'warranty_settings', 'settings', null, { on: !!b.on, terms: !!b.terms, ...r });
     return this.wrCfg();
   },
 
@@ -147,14 +154,15 @@ export const warrantyMethods = {
     return this.one('SELECT * FROM sales_serials WHERE serial_norm = ?', hk);
   },
 
-  async wrCheck(user, { sn, invoiceNo, part, partSn, tph, printerMileage, damage, model }) {
+  async wrCheck(user, { sn, invoiceNo, part, partSn, tph, printerMileage, damage, model, opened, headDamage, label }) {
     const cfg = this.wrCfg();
+    const tc = { terms: cfg.terms, tc_opened: opened ? 1 : 0, tc_head_damage: headDamage ? 1 : 0, tc_label: label ? 1 : 0 };
     const k = snNorm(sn);
     const spare = this.wrSpareHeadSale(part, partSn, sn);
     if (spare) {
-      const cover = standardCover(cfg.rules, spare, { faulty_part: part, tph_mileage: tph, printer_mileage: printerMileage, physical_damage: damage ? 1 : 0, printer_model: model, spare_head: true });
+      const cover = standardCover(cfg.rules, spare, { faulty_part: part, tph_mileage: tph, printer_mileage: printerMileage, physical_damage: damage ? 1 : 0, printer_model: model, spare_head: true, ...tc });
       const cust = spare.customer_name ? this.one('SELECT id, name, city FROM customers WHERE name = ? COLLATE NOCASE AND active = 1', spare.customer_name) : null;
-      return { on: cfg.on, found: true, spareHead: true, sale: { invoice_no: spare.invoice_no, invoice_date: spare.invoice_date, customer_name: spare.customer_name, customer_zoho_id: spare.customer_zoho_id, item_name: spare.item_name, sku: spare.sku },
+      return { on: cfg.on, terms: cfg.terms, found: true, spareHead: true, sale: { invoice_no: spare.invoice_no, invoice_date: spare.invoice_date, customer_name: spare.customer_name, customer_zoho_id: spare.customer_zoho_id, item_name: spare.item_name, sku: spare.sku },
         customer: cust, cover };
     }
     if (!k) return { on: cfg.on, found: false };
@@ -174,8 +182,8 @@ export const warrantyMethods = {
     }
     const cust = sale?.customer_name ? this.one('SELECT id, name, city FROM customers WHERE name = ? COLLATE NOCASE AND active = 1', sale.customer_name) : null;
     if (!sale) return { on: cfg.on, found: false, problem };
-    const cover = standardCover(cfg.rules, sale, { faulty_part: part, tph_mileage: tph, printer_mileage: printerMileage, physical_damage: damage ? 1 : 0, printer_model: model });
-    return { on: cfg.on, found: true, sale: { invoice_no: sale.invoice_no, invoice_date: sale.invoice_date, customer_name: sale.customer_name, customer_zoho_id: sale.customer_zoho_id, item_name: sale.item_name, sku: sale.sku },
+    const cover = standardCover(cfg.rules, sale, { faulty_part: part, tph_mileage: tph, printer_mileage: printerMileage, physical_damage: damage ? 1 : 0, printer_model: model, ...tc });
+    return { on: cfg.on, terms: cfg.terms, found: true, sale: { invoice_no: sale.invoice_no, invoice_date: sale.invoice_date, customer_name: sale.customer_name, customer_zoho_id: sale.customer_zoho_id, item_name: sale.item_name, sku: sale.sku },
       customer: cust, cover };
   },
 
@@ -185,15 +193,15 @@ export const warrantyMethods = {
     if (!cfg.on) return {};
     const spare = this.wrSpareHeadSale(v.faulty_part, v.faulty_part_sn, v.printer_sn);
     if (spare) {
-      const c = standardCover(cfg.rules, spare, { ...v, spare_head: true });
+      const c = standardCover(cfg.rules, spare, { ...v, spare_head: true, terms: cfg.terms });
       if (!c.ok) throw err(409, `RMA blocked — spare print head out of warranty: ${c.reasons.join(' ')}`);
-      return { cover_type: 'standard', warranty_invoice_no: spare.invoice_no, warranty_invoice_date: spare.invoice_date, warranty_end: c.end, physical_damage: Number(v.physical_damage) === 1 ? 1 : 0 };
+      return { cover_type: 'standard', warranty_invoice_no: spare.invoice_no, warranty_invoice_date: spare.invoice_date, warranty_end: c.end, physical_damage: Number(v.physical_damage) === 1 ? 1 : 0, ...(cfg.terms ? { tc_opened: Number(v.tc_opened) === 1 ? 1 : 0, tc_head_damage: Number(v.tc_head_damage) === 1 ? 1 : 0, tc_label: Number(v.tc_label) === 1 ? 1 : 0 } : {}) };
     }
     const sale = this.one('SELECT * FROM sales_serials WHERE serial_norm = ?', snNorm(v.printer_sn));
     if (!sale) throw err(409, `RMA blocked: serial ${v.printer_sn} is not in the care pack register or in Zoho sales invoices. Enter the sales invoice number on the form to check its standard warranty.`);
-    const c = standardCover(cfg.rules, sale, v);
+    const c = standardCover(cfg.rules, sale, { ...v, terms: cfg.terms });
     if (!c.ok) throw err(409, `RMA blocked — out of standard warranty: ${c.reasons.join(' ')}`);
-    return { cover_type: 'standard', warranty_invoice_no: sale.invoice_no, warranty_invoice_date: sale.invoice_date, warranty_end: c.end, physical_damage: Number(v.physical_damage) === 1 ? 1 : 0 };
+    return { cover_type: 'standard', warranty_invoice_no: sale.invoice_no, warranty_invoice_date: sale.invoice_date, warranty_end: c.end, physical_damage: Number(v.physical_damage) === 1 ? 1 : 0, ...(cfg.terms ? { tc_opened: Number(v.tc_opened) === 1 ? 1 : 0, tc_head_damage: Number(v.tc_head_damage) === 1 ? 1 : 0, tc_label: Number(v.tc_label) === 1 ? 1 : 0 } : {}) };
   },
 
   // Devices (serial-numbered items) sold to a customer, from Zoho invoices: reads up to 40 of their invoices not read yet

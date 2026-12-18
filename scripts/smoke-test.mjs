@@ -1305,7 +1305,26 @@ console.log('Standard warranty');
     ok(r.data.spareHead && !r.data.cover.ok && /ended/.test(r.data.cover.reasons.join(' ')), 'spare head sold 100 days ago: past 3 months, not covered (printer still in its year)', JSON.stringify(r.data));
     r = await owner('POST', '/api/rma', { ticket: { ...base, printer_sn: 'WARR0002', faulty_part: 'Head', faulty_part_sn: 'TPHSPARE1', tph_mileage: 5000 } });
     ok(r.status === 409 && /spare print head out of warranty/.test(r.data.error || ''), 'RMA for an expired spare head is blocked', JSON.stringify(r.data));
+    // Invoice terms & conditions (off by default)
+    r = await owner('GET', '/api/warranty/check?sn=WARR0001&part=Head&tph=5000&hd=1');
+    ok(r.data.cover.ok && !r.data.terms, 'terms checks off by default: ticks change nothing', JSON.stringify(r.data));
+    r = await owner('PUT', '/api/settings/warranty', { on: true, terms: true, rules: { printerMonths: 12, bluebirdMonths: 12, headMonths: 12, headKm: 25, platenKm: 25, adaptorMonths: 3, spareHeadMonths: 3, spareHeadKm: 25 } });
+    ok(r.data.terms === true, 'terms checks turned on', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('GET', '/api/warranty/check?sn=WARR0001&part=Head&tph=5000&hd=1');
+    ok(r.data.terms && !r.data.cover.ok && /white spots/.test(r.data.cover.reasons.join(' ')), 'head with white spots / scratches: not covered', JSON.stringify(r.data));
+    r = await owner('GET', '/api/warranty/check?sn=WARR0001&part=Main%20board&opened=1');
+    ok(!r.data.cover.ok && /unauthorised/.test(r.data.cover.reasons.join(' ')), 'printer opened by an unauthorised company: void', JSON.stringify(r.data));
+    r = await owner('POST', '/api/rma', { ticket: { ...base, printer_sn: 'WARR0001', faulty_part: 'Main board', faulty_part_sn: 'MB-TC-1', tc_label: 1 } });
+    ok(r.status === 409 && /serial number label/.test(r.data.error || ''), 'serial label missing: RMA blocked', JSON.stringify(r.data));
     r = await mk('WARR0002', 'Main board');
+    ok(r.status === 200 && r.data.ticket.cover_type === 'standard' && r.data.ticket.tc_opened === 0, 'terms answered "no": RMA raised and answers recorded', JSON.stringify(r.data).slice(0, 300));
+    const tl = (await owner("GET", `/api/rma/${r.data.ticket.id}/track`)).data;
+    {
+      const tv = await (await fetch(`${BASE}/api/track/${tl.token}`)).json().catch(() => ({}));
+      ok(/manufacturing defects only/.test(tv.terms || JSON.stringify(tv)), 'customer status page shows the warranty terms line', JSON.stringify(tv).slice(0, 300));
+    }
+    await owner('PUT', '/api/settings/warranty', { on: true, terms: false, rules: { printerMonths: 12, bluebirdMonths: 12, headMonths: 12, headKm: 25, platenKm: 25, adaptorMonths: 3, spareHeadMonths: 3, spareHeadKm: 25 } });
+    r = await mk('WARR0002', 'Cutter');
     ok(r.status === 200 && r.data.ticket.cover_type === 'standard' && r.data.ticket.warranty_invoice_no === 'IS-GST-2627-0101' && r.data.ticket.warranty_end, 'RMA under standard warranty records invoice and end date', JSON.stringify(r.data).slice(0, 300));
     r = await mk('WARROLD01', 'Cutter');
     ok(r.status === 409, 'sold 500 days ago (older than the first read): blocked until the invoice is checked', JSON.stringify(r.data));

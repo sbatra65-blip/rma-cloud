@@ -71,6 +71,7 @@ function Status({ token }) {
         {v.docket && <><dt>Courier / docket</dt><dd>{v.docket}</dd></>}
         <dt>Last update</dt><dd>{new Date(v.updatedAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</dd>
       </dl>
+      {v.terms && <p className="muted small">{v.terms}</p>}
       {(c.phone || c.email) && (
         <div className="track-contact">
           <span className="muted small">Questions about this RMA?</span>

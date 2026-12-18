@@ -850,7 +850,7 @@ export class Company extends DurableObject {
     if (!v.customer_email) throw new ValidationError({ customer_email: 'Customer email is required. Status updates and the tracking link go there.' });
     const device = this.cpEnsureEligible(v.printer_sn);
     // Standard warranty (when turned on): no care pack → the Zoho sales invoice decides; out of cover blocks the RMA.
-    const std = device ? (this.wrCfg().on ? { cover_type: 'care_pack' } : {}) : addToCarePack ? {} : this.wrEnsure({ ...v, physical_damage: ticket?.physical_damage ? 1 : 0 });
+    const std = device ? (this.wrCfg().on ? { cover_type: 'care_pack' } : {}) : addToCarePack ? {} : this.wrEnsure({ ...v, physical_damage: ticket?.physical_damage ? 1 : 0, tc_opened: ticket?.tc_opened ? 1 : 0, tc_head_damage: ticket?.tc_head_damage ? 1 : 0, tc_label: ticket?.tc_label ? 1 : 0 });
     const dup = this.applyDuplicateGate(user, v, overrideReason, 0);
     // Free trial: up to 50 new RMAs (old records brought in by import or migration do not count).
     if (user.plan === 'trial') {

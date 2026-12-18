@@ -328,7 +328,7 @@ export function WarrantyPanel() {
   const setR = (k) => (e) => setW({ ...w, rules: { ...R, [k]: e.target.value } });
   async function save(on = w.on) {
     setBusy('save');
-    try { setW(await api('PUT', '/api/settings/warranty', { on, rules: R })); toast('Saved'); } catch (e) { toast(e.message, true); } finally { setBusy(''); }
+    try { setW(await api('PUT', '/api/settings/warranty', { on, terms: !!w.terms, rules: R })); toast('Saved'); } catch (e) { toast(e.message, true); } finally { setBusy(''); }
   }
   async function sync() {
     setBusy('sync');
@@ -351,6 +351,9 @@ export function WarrantyPanel() {
         {num('adaptorMonths', 'Power adaptor: months')}
         {num('bluebirdMonths', 'BlueBird devices: months', 'breakage never covered')}
       </div>
+      <label className="check" style={{ marginTop: 8 }}><input type="checkbox" checked={!!w.terms} onChange={(e) => setW({ ...w, terms: e.target.checked })} /> Apply the invoice terms &amp; conditions on new RMAs</label>
+      <p className="small muted" style={{ marginTop: 2 }}>Staff tick if the printer was opened / repaired by an unauthorised company, the head has physical damage, white spots or scratches, or the original serial label is missing or damaged — any tick blocks the RMA.
+        The customer status page also says: warranty covers manufacturing defects only; the OEM may take 7–30 days and its decision is final. Press <b>Save rules</b> after changing.</p>
       <p className="small muted">Sales register: {w.register.serials} serial{w.register.serials === 1 ? '' : 's'}{w.register.from ? ` from invoices ${w.register.from} to ${w.register.to}` : ''}.
         {w.last ? ` Last read ${new Date(w.last.at).toLocaleString('en-IN')}: ${w.last.invoices} invoices.` : ''}</p>
       <div className="row" style={{ marginTop: 8 }}>

@@ -940,7 +940,7 @@ async function handle(request, env, ctx) {
   if (path === '/api/warranty/sync' && method === 'POST') return respond(await ccall(env, user, 'wrSyncNow', {}));
   if (path === '/api/warranty/check' && method === 'GET') {
     const q = url.searchParams;
-    return respond(await ccall(env, user, 'wrCheck', { sn: q.get('sn'), invoiceNo: q.get('invoice'), part: q.get('part'), partSn: q.get('psn'), tph: q.get('tph'), printerMileage: q.get('pm'), damage: q.get('damage') === '1', model: q.get('model') }));
+    return respond(await ccall(env, user, 'wrCheck', { sn: q.get('sn'), invoiceNo: q.get('invoice'), part: q.get('part'), partSn: q.get('psn'), tph: q.get('tph'), printerMileage: q.get('pm'), damage: q.get('damage') === '1', model: q.get('model'), opened: q.get('opened') === '1', headDamage: q.get('hd') === '1', label: q.get('label') === '1' }));
   }
   if (path === '/api/warranty/customer-devices' && method === 'GET') return respond(await ccall(env, user, 'wrCustomerDevices', { customerId: url.searchParams.get('customer') }));
   if (path === '/api/zoho/customers' && method === 'GET') return respond(await ccall(env, user, 'zohoCustomerSearch', { q: url.searchParams.get('q') }));
