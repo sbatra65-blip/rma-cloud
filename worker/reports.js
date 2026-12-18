@@ -150,8 +150,48 @@ export const reportsMethods = {
       months: summaryMonths,
     };
 
+    // ---- OEM turnaround (days between the steps, per OEM) ----
+    const full = rows.length ? this.all(`SELECT t.id, t.ticket_no, t.created_at, t.closed_at, t.oem_rma_assign_date, t.oem_dispatch_date, t.goods_received_date, t.dispatch_to_customer_date,
+      t.printer_model, t.faulty_part, t.status, COALESCE(o.name, 'Not set') AS oem FROM tickets t LEFT JOIN models m ON m.id = t.model_id LEFT JOIN products p ON p.id = m.product_id
+      LEFT JOIN oems o ON o.id = p.oem_id WHERE t.created_at BETWEEN ? AND ?`, a, b) : [];
+    const dd = (x, y) => { // days from x to y; x, y: ms or YYYY-MM-DD
+      const ms = (v) => (v === null || v === undefined || v === '' ? null : typeof v === 'number' ? v : Date.parse(`${String(v).slice(0, 10)}T00:00:00Z`) - IST);
+      const p = ms(x); const q = ms(y);
+      if (p === null || q === null || Number.isNaN(p) || Number.isNaN(q) || q < p) return null;
+      return (q - p) / DAY;
+    };
+    const STEPS = [['Raised → OEM RMA #', (t) => dd(t.created_at, t.oem_rma_assign_date)], ['OEM RMA # → sent to OEM', (t) => dd(t.oem_rma_assign_date, t.oem_dispatch_date)],
+      ['With OEM', (t) => dd(t.oem_dispatch_date || t.oem_rma_assign_date, t.goods_received_date)], ['Received → to customer', (t) => dd(t.goods_received_date, t.dispatch_to_customer_date)],
+      ['Raised → closed', (t) => dd(t.created_at, t.closed_at)]];
+    const oemDays = (t) => STEPS[2][1](t);
+    const oemNames = [...new Set(full.map((t) => t.oem))];
+    const turnaround = {
+      steps: STEPS.map(([step, f]) => ({ step, avg: avg(full.map(f).filter((x) => x !== null)), n: full.map(f).filter((x) => x !== null).length })),
+      oems: oemNames.map((oem) => {
+        const ts = full.filter((t) => t.oem === oem);
+        const od = ts.map(oemDays).filter((x) => x !== null);
+        return { oem, rmas: ts.length, done: od.length, avgOemDays: avg(od), within30: od.length ? Math.round((od.filter((x) => x <= 30).length / od.length) * 100) : null, over30: od.filter((x) => x > 30).length };
+      }).sort((x, y) => y.rmas - x.rmas),
+      months: months.map((k) => ({ month: k, label: monthLabel(k), avgOemDays: avg(full.filter((t) => monthKey(t.created_at) === k).map(oemDays).filter((x) => x !== null)) })),
+      slow: full.map((t) => ({ id: t.id, ticket_no: t.ticket_no, oem: t.oem, model: t.printer_model, part: t.faulty_part, days: oemDays(t) })).filter((x) => x.days !== null && x.days > 30).sort((x, y) => y.days - x.days).slice(0, 100)
+        .map((x) => ({ ...x, days: Math.round(x.days) })),
+    };
+
+    // ---- Staff activity ----
+    const ev = this.all('SELECT by_name, action FROM ticket_events WHERE at BETWEEN ? AND ?', a, b);
+    const staffMap = new Map();
+    const bump = (name, k) => { if (!name || name === 'System') return; const x = staffMap.get(name) || { name, raised: 0, updates: 0, oemEmails: 0, closed: 0 }; x[k]++; staffMap.set(name, x); };
+    for (const t of rows) if (!t.is_imported) bump(t.created_by, 'raised');
+    for (const e of ev) {
+      if (/^created$|^imported$/.test(e.action)) continue;
+      bump(e.by_name, 'updates');
+      if (/^OEM email sent/i.test(e.action)) bump(e.by_name, 'oemEmails');
+      if (/^status: (Closed|Dispatched to Customer)/i.test(e.action)) bump(e.by_name, 'closed');
+    }
+    const staff = [...staffMap.values()].sort((x, y) => y.updates + y.raised - (x.updates + x.raised));
+
     return {
-      from: fromIso, to: toIso, total: rows.length, hasSales,
+      from: fromIso, to: toIso, total: rows.length, hasSales, turnaround, staff,
       failures: { models, parts, repeats: repeats.slice(0, 200) },
       heads: { total: heads.length, avgKm: avg(kms), spare: headRows.filter((h) => h.spare).length, overLimit: kms.filter((k) => k > rules.headKm).length, limitKm: rules.headKm, hist: headHist, rows: headRows },
       warranty: { months: warrMonths, standard: rows.filter((t) => coverOf(t) === 'standard').length, carePack: rows.filter((t) => coverOf(t) === 'care_pack').length,
@@ -161,6 +201,82 @@ export const reportsMethods = {
       summary,
       monthlyMail: this.one("SELECT value FROM meta WHERE key = 'reports:monthly'")?.value === '1',
     };
+  },
+
+  // Reports about today (no date range): ageing of open RMAs, late parts, warranties and care packs ending soon.
+  reportNow(user, { days = 60 } = {}) {
+    const win = Math.min(365, Math.max(7, Number(days) || 60));
+    const today = istToday();
+    const now = Date.now();
+    const has = (t) => !!this.one("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?", t);
+    const cols = this.all('PRAGMA table_info(tickets)').map((c) => c.name);
+    const shipCols = cols.includes('oem_eta') ? 'oem_eta, oem_ship_via, oem_awb, oem_ship_date' : "NULL AS oem_eta, NULL AS oem_ship_via, NULL AS oem_awb, NULL AS oem_ship_date";
+    const open = this.all(`SELECT id, ticket_no, status, created_at, updated_at, customer_company, printer_model, printer_sn, faulty_part, oem_rma_number, oem_dispatch_date, ${shipCols}
+      FROM tickets WHERE status NOT IN (${COMPLETED.map(() => '?').join(',')}) ORDER BY created_at`, ...COMPLETED);
+    const WITH_OEM = ['AWAITING_OEM_RMA', 'DISPATCHED_TO_OEM', 'OEM_PART_SHIPPED'];
+    const B = [[0, 7, '0–7 days'], [8, 15, '8–15'], [16, 30, '16–30'], [31, 60, '31–60'], [61, Infinity, '60+']];
+    const ageOf = (t) => Math.floor((now - t.created_at) / DAY);
+    const ageing = {
+      buckets: B.map(([lo, hi, label]) => {
+        const inB = open.filter((t) => { const g = ageOf(t); return g >= lo && g <= hi; });
+        return { label, us: inB.filter((t) => !WITH_OEM.includes(t.status)).length, oem: inB.filter((t) => WITH_OEM.includes(t.status)).length };
+      }),
+      rows: open.map((t) => ({ id: t.id, ticket_no: t.ticket_no, status: t.status, age: ageOf(t), idle: Math.floor((now - (t.updated_at || t.created_at)) / DAY), withOem: WITH_OEM.includes(t.status),
+        customer: t.customer_company, model: t.printer_model, serial: t.printer_sn, part: t.faulty_part })).sort((x, y) => y.age - x.age).slice(0, 300),
+    };
+    const late = {
+      parts: open.filter((t) => t.status === 'OEM_PART_SHIPPED' && t.oem_eta && t.oem_eta < today).map((t) => ({ id: t.id, ticket_no: t.ticket_no, customer: t.customer_company, model: t.printer_model,
+        part: t.faulty_part, oemRma: t.oem_rma_number, via: t.oem_ship_via, awb: t.oem_awb, shipDate: t.oem_ship_date, eta: t.oem_eta,
+        daysLate: Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${t.oem_eta}T00:00:00Z`)) / DAY) })).sort((x, y) => y.daysLate - x.daysLate),
+      atOem: open.filter((t) => t.status === 'DISPATCHED_TO_OEM' && t.oem_dispatch_date && (Date.parse(`${today}T00:00:00Z`) - Date.parse(`${t.oem_dispatch_date}T00:00:00Z`)) / DAY > 30)
+        .map((t) => ({ id: t.id, ticket_no: t.ticket_no, customer: t.customer_company, model: t.printer_model, part: t.faulty_part, oemRma: t.oem_rma_number, sent: t.oem_dispatch_date,
+          days: Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${t.oem_dispatch_date}T00:00:00Z`)) / DAY) })).sort((x, y) => y.days - x.days),
+      noOemRma: open.filter((t) => t.status === 'AWAITING_OEM_RMA' && ageOf(t) > 7).map((t) => ({ id: t.id, ticket_no: t.ticket_no, customer: t.customer_company, model: t.printer_model, part: t.faulty_part, age: ageOf(t) }))
+        .sort((x, y) => y.age - x.age),
+    };
+    // Standard warranty ending within the window (printers / devices sold; spare parts and care-pack serials left out).
+    let ending = { rows: [], customers: [] };
+    if (has('sales_serials')) {
+      let rules = DEFAULT_RULES;
+      try { rules = { ...DEFAULT_RULES, ...JSON.parse(this.one("SELECT value FROM meta WHERE key = 'warranty:rules'")?.value || '{}') }; } catch { /* defaults */ }
+      const addM = (iso, mo) => { const [y, m, d] = iso.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1 + mo, d)); if (t.getUTCDate() !== d) t.setUTCDate(0); return new Date(t.getTime() - DAY).toISOString().slice(0, 10); };
+      const maxM = Math.max(rules.printerMonths, rules.bluebirdMonths);
+      const earliest = new Date(Date.parse(`${today}T00:00:00Z`) - (maxM * 31 + 5) * DAY).toISOString().slice(0, 10);
+      const until = new Date(Date.parse(`${today}T00:00:00Z`) + win * DAY).toISOString().slice(0, 10);
+      const cp = has('cp_devices') ? new Set(this.all('SELECT serial_number FROM cp_devices').map((r) => norm(r.serial_number))) : new Set();
+      const sold = this.all('SELECT serial, serial_norm, invoice_no, invoice_date, customer_name, item_name, sku FROM sales_serials WHERE invoice_date >= ?', earliest);
+      const rowsE = [];
+      for (const x of sold) {
+        if (/head|platen|roller|adaptor|adapter|power supply|cable|battery|ribbon|label/i.test(`${x.item_name} ${x.sku}`)) continue;
+        if (cp.has(x.serial_norm)) continue;
+        const blue = /blue\s*bird|bluebird/i.test(`${x.item_name} ${x.sku}`);
+        const end = addM(x.invoice_date, blue ? rules.bluebirdMonths : rules.printerMonths);
+        if (end < today || end > until) continue;
+        rowsE.push({ serial: x.serial, item: x.item_name, customer: x.customer_name, invoice: x.invoice_no, invoiceDate: x.invoice_date, end,
+          daysLeft: Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / DAY) });
+      }
+      rowsE.sort((x, y) => x.end.localeCompare(y.end));
+      const byC = new Map();
+      for (const r of rowsE) byC.set(r.customer || '—', (byC.get(r.customer || '—') || 0) + 1);
+      ending = { rows: rowsE.slice(0, 1000), customers: [...byC.entries()].map(([customer, n]) => ({ customer, n })).sort((x, y) => y.n - x.n) };
+    }
+    // Care packs ending within the window (and those that ended in the last 30 days), with RMAs raised against each.
+    let renewals = { rows: [], months: [] };
+    if (has('cp_devices')) {
+      const fromD = new Date(Date.parse(`${today}T00:00:00Z`) - 30 * DAY).toISOString().slice(0, 10);
+      const until = new Date(Date.parse(`${today}T00:00:00Z`) + win * DAY).toISOString().slice(0, 10);
+      const r = this.all(`SELECT d.serial_number, d.warranty_end, d.care_pack_type, COALESCE(d.original_model, b.printer_model) AS model, b.customer_name, b.invoice_number
+        FROM cp_devices d LEFT JOIN cp_batches b ON b.id = d.batch_id WHERE d.warranty_end BETWEEN ? AND ? ORDER BY d.warranty_end`, fromD, until);
+      const rmaCount = (sn) => this.one('SELECT COUNT(*) AS n FROM tickets WHERE printer_sn_norm = ?', norm(sn)).n;
+      renewals = {
+        rows: r.slice(0, 1000).map((x) => ({ serial: x.serial_number, model: x.model, type: x.care_pack_type, customer: x.customer_name, invoice: x.invoice_number, end: x.warranty_end,
+          daysLeft: Math.round((Date.parse(`${x.warranty_end}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / DAY), rmas: rmaCount(x.serial_number) })),
+      };
+      const mk = new Map();
+      for (const x of renewals.rows) { const k = x.end.slice(0, 7); mk.set(k, (mk.get(k) || 0) + 1); }
+      renewals.months = [...mk.entries()].sort().map(([k, n]) => ({ month: k, label: monthLabel(k), n }));
+    }
+    return { today, days: win, ageing, late, ending, renewals };
   },
 
   // Small charts on the Dashboard: last 6 months, open RMAs by stage, a few headline numbers.

@@ -94,11 +94,14 @@ function RmaListTab({ user, boot }) {
   );
 }
 
-const TABS = [['list', 'RMA list'], ['failures', 'Failures'], ['heads', 'Print heads'], ['warranty', 'Warranty'], ['customers', 'Customers'], ['conversions', 'Conversions'], ['summary', 'Monthly summary']];
+const TABS = [['list', 'RMA list'], ['summary', 'Monthly summary'], ['turnaround', 'OEM turnaround'], ['ageing', 'Ageing'], ['late', 'Late from OEM'], ['failures', 'Failures'], ['heads', 'Print heads'],
+  ['warranty', 'Warranty'], ['ending', 'Warranty ending'], ['renewals', 'Care pack renewals'], ['customers', 'Customers'], ['conversions', 'Conversions'], ['staff', 'Staff']];
+const NOW_TABS = ['ageing', 'late', 'ending', 'renewals'];
 
 export default function Reports({ user, boot }) {
   const manage = can.manage(user) || user.role === 'Admin' || user.role === 'Manager';
-  const tabs = manage ? TABS : TABS.slice(0, 1);
+  const mods = user.company.modules || ['carepack', 'zoho', 'batches', 'import', 'reports'];
+  const tabs = manage ? TABS.filter(([k]) => (k !== 'renewals' || mods.includes('carepack'))) : TABS.slice(0, 1);
   const fromHash = () => { const h = (window.location.hash || '').slice(1); return tabs.some(([k]) => k === h) ? h : 'list'; };
   const [tab, setTab] = useState(fromHash);
   useEffect(() => { const on = () => setTab(fromHash()); window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -109,7 +112,7 @@ export default function Reports({ user, boot }) {
       {tabs.length > 1 && <div className="reptabs" role="tablist" aria-label="Reports">
         {tabs.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => pick(k)}>{l}</button>)}
       </div>}
-      {tab === 'list' ? <RmaListTab user={user} boot={boot} /> : <AnalyticsTab tab={tab} user={user} />}
+      {tab === 'list' ? <RmaListTab user={user} boot={boot} /> : NOW_TABS.includes(tab) ? <NowTab tab={tab} user={user} key={tab} /> : <AnalyticsTab tab={tab} user={user} />}
     </>
   );
 }
@@ -149,6 +152,8 @@ function AnalyticsTab({ tab, user }) {
           {tab === 'customers' && <Customers d={d} XL={XL} xlsx={xlsx} />}
           {tab === 'conversions' && <Conversions d={d} XL={XL} xlsx={xlsx} />}
           {tab === 'summary' && <Summary d={d} XL={XL} xlsx={xlsx} user={user} reload={reload} />}
+          {tab === 'turnaround' && <Turnaround d={d} XL={XL} xlsx={xlsx} />}
+          {tab === 'staff' && <Staff d={d} XL={XL} xlsx={xlsx} />}
         </div>
       )}
     </>
@@ -283,6 +288,166 @@ function Summary({ d, XL, xlsx, user, reload }) {
         <div className="tablewrap"><table className="data"><thead><tr><th>Month</th><th>New</th><th>Closed</th><th>Avg days to close</th></tr></thead>
           <tbody>{s.months.map((m) => <tr key={m.month}><td>{m.label}</td><td>{m.new}</td><td>{m.closed}</td><td>{dash(m.avgDays)}</td></tr>)}</tbody></table></div>
         {user.role === 'Admin' && <label className="check" style={{ marginTop: 12 }}><input type="checkbox" checked={on} onChange={(e) => toggle(e.target.checked)} /> Email last month’s summary to the Admins and Managers on the 1st of each month</label>}
+      </Panel>
+    </>
+  );
+}
+
+function Turnaround({ d, XL, xlsx }) {
+  const t = d.turnaround;
+  return (
+    <>
+      <div className="chgrid">
+        <Panel title="Average days at each step" sub="RMAs raised in this period">{t.steps.some((x) => x.n) ? <BarChart labels={t.steps.filter((x) => x.n).map((x) => x.step)} series={[{ name: 'Days', data: t.steps.filter((x) => x.n).map((x) => x.avg) }]} horizontal fmt={(v) => `${Math.round(v * 10) / 10} d`} /> : <p className="muted small">No RMA in this period has reached these steps yet.</p>}</Panel>
+        <Panel title="Days with the OEM, by month raised" sub="From sending (or OEM RMA #) to part received"><LineChart labels={t.months.map((m) => m.label)} data={t.months.map((m) => m.avgOemDays)} /></Panel>
+      </div>
+      <Panel title="By OEM" sub="Your terms say the OEM may take 7–30 days"
+        action={<XL onClick={() => xlsx('OEM turnaround', ['OEM', 'RMAs', 'Back from OEM', 'Avg days with OEM', 'Within 30 days %', 'Over 30 days'], t.oems.map((o) => [o.oem, o.rmas, o.done, o.avgOemDays ?? '', o.within30 ?? '', o.over30]), [24, 8, 14, 18, 16, 12])} />}>
+        <div className="tablewrap"><table className="data"><thead><tr><th>OEM</th><th>RMAs</th><th>Back from OEM</th><th>Avg days with OEM</th><th>Within 30 days</th><th>Over 30 days</th></tr></thead>
+          <tbody>{t.oems.map((o) => <tr key={o.oem}><td>{o.oem}</td><td>{o.rmas}</td><td>{o.done}</td><td>{dash(o.avgOemDays)}</td><td>{pct(o.within30)}</td><td>{o.over30 ? <b className="err-text">{o.over30}</b> : 0}</td></tr>)}</tbody></table></div>
+      </Panel>
+      <div style={{ height: 14 }} />
+      <Panel title="Took more than 30 days at the OEM" action={<XL onClick={() => xlsx('OEM over 30 days', ['RMA', 'OEM', 'Model', 'Part', 'Days'], t.slow.map((x) => [x.ticket_no, x.oem, x.model, x.part, x.days]), [22, 20, 14, 16, 8])} />}>
+        {t.slow.length ? <div className="tablewrap"><table className="data"><thead><tr><th>RMA</th><th>OEM</th><th>Model</th><th>Part</th><th>Days</th></tr></thead>
+          <tbody>{t.slow.map((x) => <tr key={x.id}><td><Link to={`/rma/${x.id}`} className="mono">{x.ticket_no}</Link></td><td>{x.oem}</td><td>{x.model}</td><td>{x.part}</td><td><b>{x.days}</b></td></tr>)}</tbody></table></div>
+          : <p className="muted small">None in this period.</p>}
+      </Panel>
+    </>
+  );
+}
+
+function Staff({ d, XL, xlsx }) {
+  const s = d.staff;
+  return (
+    <>
+      <div className="chgrid">
+        <Panel title="Work by person" sub="RMAs raised and updates made in this period">
+          <BarChart labels={s.slice(0, 12).map((x) => x.name)} stacked horizontal series={[{ name: 'Raised', data: s.slice(0, 12).map((x) => x.raised) }, { name: 'Updates', data: s.slice(0, 12).map((x) => x.updates), color: 'var(--ch-3)' }]} />
+        </Panel>
+      </div>
+      <Panel title="Staff activity" action={<XL onClick={() => xlsx('Staff activity', ['Name', 'RMAs raised', 'Updates', 'OEM emails sent', 'Closed / dispatched'], s.map((x) => [x.name, x.raised, x.updates, x.oemEmails, x.closed]), [24, 12, 10, 14, 18])} />}>
+        {s.length ? <div className="tablewrap"><table className="data"><thead><tr><th>Name</th><th>RMAs raised</th><th>Updates</th><th>OEM emails sent</th><th>Closed / dispatched</th></tr></thead>
+          <tbody>{s.map((x) => <tr key={x.name}><td>{x.name}</td><td>{x.raised}</td><td>{x.updates}</td><td>{x.oemEmails}</td><td>{x.closed}</td></tr>)}</tbody></table></div>
+          : <p className="muted small">No activity in this period.</p>}
+      </Panel>
+    </>
+  );
+}
+
+// Reports about today: no date range (Warranty ending and Care pack renewals take a number of days ahead).
+function NowTab({ tab, user }) {
+  const toast = useToast();
+  const [days, setDays] = useState(60);
+  const [d, reload, error] = useLoad(() => get(`/api/reports/now?days=${days}`), [days]);
+  const [busy, setBusy] = useState(false);
+  async function xlsx(sheet, headers, rows, widths) {
+    setBusy(true);
+    try {
+      const blob = await writeTable({ sheet, title: `${user.company.name} — ${sheet}`, subtitle: `As on ${fmtDate(todayISO())}`, headers, rows, widths: widths || headers.map(() => 18) });
+      downloadBlob(blob, `${sheet.replace(/\W+/g, '_')}_${user.company.code}_${todayISO()}.xlsx`);
+    } catch (e) { toast(e.message, true); } finally { setBusy(false); }
+  }
+  const XL = ({ onClick }) => <button type="button" className="btn ghost small" disabled={busy || !d} onClick={onClick}><Icon name="download" size={16} /> Excel</button>;
+  const ahead = ['ending', 'renewals'].includes(tab);
+  return (
+    <>
+      {ahead && <div className="panel filters inline">
+        <Field label="Ending in the next"><select value={days} onChange={(e) => setDays(Number(e.target.value))}>{[30, 60, 90, 180].map((n) => <option key={n} value={n}>{n} days</option>)}</select></Field>
+        <span className="muted small">{tab === 'ending' ? 'Printers and devices sold, without a care pack — offer them one.' : 'Also shows care packs that ended in the last 30 days.'}</span>
+      </div>}
+      {error && <ErrorPanel error={error} retry={reload} />}
+      {!d ? <Skeleton rows={5} /> : (
+        <div style={{ marginTop: ahead ? 14 : 0 }}>
+          {tab === 'ageing' && <Ageing a={d.ageing} XL={XL} xlsx={xlsx} />}
+          {tab === 'late' && <Late l={d.late} XL={XL} xlsx={xlsx} />}
+          {tab === 'ending' && <Ending e={d.ending} XL={XL} xlsx={xlsx} />}
+          {tab === 'renewals' && <Renewals r={d.renewals} XL={XL} xlsx={xlsx} />}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Ageing({ a, XL, xlsx }) {
+  const total = a.rows.length;
+  return (
+    <>
+      <div className="kpis"><div><span>Open RMAs</span><b>{total}</b></div><div><span>Older than 30 days</span><b>{a.buckets.slice(3).reduce((s, b) => s + b.us + b.oem, 0)}</b></div>
+        <div><span>Waiting on us</span><b>{a.rows.filter((r) => !r.withOem).length}</b></div><div><span>Waiting on the OEM</span><b>{a.rows.filter((r) => r.withOem).length}</b></div></div>
+      <div className="chgrid">
+        <Panel title="Open RMAs by age" sub="Days since raised"><BarChart labels={a.buckets.map((b) => b.label)} stacked series={[{ name: 'Waiting on us', data: a.buckets.map((b) => b.us), color: 'var(--ch-2)' }, { name: 'Waiting on the OEM', data: a.buckets.map((b) => b.oem), color: 'var(--ch-1)' }]} /></Panel>
+      </div>
+      <Panel title="Oldest first" sub="Idle = days since the last change"
+        action={<XL onClick={() => xlsx('Ageing', ['RMA', 'Status', 'Age (days)', 'Idle (days)', 'Waiting on', 'Customer', 'Model', 'Serial', 'Part'], a.rows.map((r) => [r.ticket_no, r.status, r.age, r.idle, r.withOem ? 'OEM' : 'Us', r.customer, r.model, r.serial, r.part]), [22, 18, 10, 10, 10, 26, 12, 18, 14])} />}>
+        <div className="tablewrap"><table className="data"><thead><tr><th>RMA</th><th>Status</th><th>Age</th><th>Idle</th><th>Waiting on</th><th>Customer</th><th>Model / part</th></tr></thead>
+          <tbody>{a.rows.map((r) => <tr key={r.id}><td><Link to={`/rma/${r.id}`} className="mono">{r.ticket_no}</Link></td><td><Status s={r.status} /></td><td><b>{r.age}</b></td><td>{r.idle}</td><td>{r.withOem ? 'OEM' : 'Us'}</td><td>{r.customer}</td><td>{r.model}<div className="tiny muted">{r.part}</div></td></tr>)}</tbody></table></div>
+      </Panel>
+    </>
+  );
+}
+
+const trackLink = (via, awb) => {
+  const a = encodeURIComponent(String(awb || '').replace(/\s+/g, ''));
+  if (!a) return null;
+  if (/fed\s*-?ex/i.test(via || '')) return `https://www.fedex.com/fedextrack/?trknbr=${a}`;
+  if (/\bdhl\b/i.test(via || '')) return `https://www.dhl.com/in-en/home/tracking.html?tracking-id=${a}`;
+  if (/\bups\b/i.test(via || '')) return `https://www.ups.com/track?tracknum=${a}`;
+  return null;
+};
+
+function Late({ l, XL, xlsx }) {
+  return (
+    <>
+      <div className="kpis"><div><span>Parts past expected date</span><b style={l.parts.length ? { color: 'var(--rust)' } : undefined}>{l.parts.length}</b></div><div><span>At OEM over 30 days</span><b>{l.atOem.length}</b></div><div><span>No OEM RMA # after 7 days</span><b>{l.noOemRma.length}</b></div></div>
+      <Panel title="Parts on the way, past the expected date" action={<XL onClick={() => xlsx('Late parts', ['RMA', 'Customer', 'Model', 'Part', 'OEM RMA #', 'Via', 'AWB', 'Shipped', 'Expected', 'Days late'], l.parts.map((x) => [x.ticket_no, x.customer, x.model, x.part, x.oemRma, x.via, x.awb, x.shipDate, x.eta, x.daysLate]), [22, 24, 12, 14, 14, 12, 16, 12, 12, 10])} />}>
+        {l.parts.length ? <div className="tablewrap"><table className="data"><thead><tr><th>RMA</th><th>Customer</th><th>Part</th><th>Courier / AWB</th><th>Expected</th><th>Days late</th></tr></thead>
+          <tbody>{l.parts.map((x) => { const u = trackLink(x.via, x.awb); return <tr key={x.id}><td><Link to={`/rma/${x.id}`} className="mono">{x.ticket_no}</Link></td><td>{x.customer}</td><td>{x.model}<div className="tiny muted">{x.part}</div></td>
+            <td>{x.via || '—'}{x.awb && <div className="tiny mono">{u ? <a href={u} target="_blank" rel="noreferrer">{x.awb}</a> : x.awb}</div>}</td><td>{fmtDate(x.eta)}</td><td><b className="err-text">{x.daysLate}</b></td></tr>; })}</tbody></table></div>
+          : <p className="muted small">No parts are late.</p>}
+      </Panel>
+      <div style={{ height: 14 }} />
+      <Panel title="At the OEM for more than 30 days" action={<XL onClick={() => xlsx('At OEM over 30 days', ['RMA', 'Customer', 'Model', 'Part', 'OEM RMA #', 'Sent', 'Days'], l.atOem.map((x) => [x.ticket_no, x.customer, x.model, x.part, x.oemRma, x.sent, x.days]), [22, 24, 12, 14, 14, 12, 8])} />}>
+        {l.atOem.length ? <div className="tablewrap"><table className="data"><thead><tr><th>RMA</th><th>Customer</th><th>Part</th><th>OEM RMA #</th><th>Sent</th><th>Days</th></tr></thead>
+          <tbody>{l.atOem.map((x) => <tr key={x.id}><td><Link to={`/rma/${x.id}`} className="mono">{x.ticket_no}</Link></td><td>{x.customer}</td><td>{x.model}<div className="tiny muted">{x.part}</div></td><td className="mono">{dash(x.oemRma)}</td><td>{fmtDate(x.sent)}</td><td><b>{x.days}</b></td></tr>)}</tbody></table></div>
+          : <p className="muted small">None.</p>}
+      </Panel>
+      <div style={{ height: 14 }} />
+      <Panel title="No OEM RMA # after 7 days">
+        {l.noOemRma.length ? <div className="tablewrap"><table className="data"><thead><tr><th>RMA</th><th>Customer</th><th>Part</th><th>Age</th></tr></thead>
+          <tbody>{l.noOemRma.map((x) => <tr key={x.id}><td><Link to={`/rma/${x.id}`} className="mono">{x.ticket_no}</Link></td><td>{x.customer}</td><td>{x.model}<div className="tiny muted">{x.part}</div></td><td><b>{x.age}</b></td></tr>)}</tbody></table></div>
+          : <p className="muted small">None.</p>}
+      </Panel>
+    </>
+  );
+}
+
+function Ending({ e, XL, xlsx }) {
+  return (
+    <>
+      <div className="kpis"><div><span>Devices with warranty ending</span><b>{e.rows.length}</b></div><div><span>Customers</span><b>{e.customers.length}</b></div></div>
+      <div className="chgrid">
+        <Panel title="By customer">{e.customers.length ? <BarChart labels={e.customers.slice(0, 10).map((c) => c.customer)} series={[{ name: 'Devices', data: e.customers.slice(0, 10).map((c) => c.n), color: 'var(--ch-3)' }]} horizontal /> : <p className="muted small">Nothing ending in this window (or no sales invoices read from Zoho yet).</p>}</Panel>
+      </div>
+      <Panel title="Warranty ending — care pack opportunities" action={<XL onClick={() => xlsx('Warranty ending', ['Customer', 'Serial', 'Item', 'Invoice', 'Invoice date', 'Warranty ends', 'Days left'], e.rows.map((x) => [x.customer, x.serial, x.item, x.invoice, x.invoiceDate, x.end, x.daysLeft]), [28, 18, 30, 18, 12, 14, 10])} />}>
+        {e.rows.length ? <div className="tablewrap"><table className="data"><thead><tr><th>Customer</th><th>Serial</th><th>Item</th><th>Invoice</th><th>Ends</th><th>Days left</th></tr></thead>
+          <tbody>{e.rows.map((x) => <tr key={x.serial}><td>{x.customer}</td><td className="mono">{x.serial}</td><td className="small">{x.item}</td><td className="mono small">{x.invoice}</td><td className="nowrap">{fmtDate(x.end)}</td><td><b>{x.daysLeft}</b></td></tr>)}</tbody></table></div>
+          : <p className="muted small">None.</p>}
+      </Panel>
+    </>
+  );
+}
+
+function Renewals({ r, XL, xlsx }) {
+  return (
+    <>
+      <div className="kpis"><div><span>Care packs ending</span><b>{r.rows.filter((x) => x.daysLeft >= 0).length}</b></div><div><span>Ended in the last 30 days</span><b>{r.rows.filter((x) => x.daysLeft < 0).length}</b></div></div>
+      <div className="chgrid">
+        <Panel title="Ending per month">{r.months.length ? <BarChart labels={r.months.map((m) => m.label)} series={[{ name: 'Care packs', data: r.months.map((m) => m.n), color: 'var(--ch-3)' }]} /> : <p className="muted small">None in this window.</p>}</Panel>
+      </div>
+      <Panel title="Care pack renewals" action={<XL onClick={() => xlsx('Care pack renewals', ['Customer', 'Serial', 'Model', 'Care pack', 'Invoice', 'Ends', 'Days left', 'RMAs raised'], r.rows.map((x) => [x.customer, x.serial, x.model, x.type, x.invoice, x.end, x.daysLeft, x.rmas]), [28, 18, 14, 18, 18, 12, 10, 10])} />}>
+        {r.rows.length ? <div className="tablewrap"><table className="data"><thead><tr><th>Customer</th><th>Serial</th><th>Model / care pack</th><th>Ends</th><th>Days left</th><th>RMAs</th></tr></thead>
+          <tbody>{r.rows.map((x) => <tr key={x.serial}><td>{x.customer}</td><td className="mono">{x.serial}</td><td>{x.model}<div className="tiny muted">{x.type}</div></td><td className="nowrap">{fmtDate(x.end)}</td><td>{x.daysLeft < 0 ? <span className="err-text">ended</span> : <b>{x.daysLeft}</b>}</td><td>{x.rmas}</td></tr>)}</tbody></table></div>
+          : <p className="muted small">None.</p>}
       </Panel>
     </>
   );

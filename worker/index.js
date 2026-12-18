@@ -943,6 +943,7 @@ async function handle(request, env, ctx) {
     return respond(await ccall(env, user, 'wrCheck', { sn: q.get('sn'), invoiceNo: q.get('invoice'), part: q.get('part'), partSn: q.get('psn'), tph: q.get('tph'), printerMileage: q.get('pm'), damage: q.get('damage') === '1', model: q.get('model'), opened: q.get('opened') === '1', headDamage: q.get('hd') === '1', label: q.get('label') === '1' }));
   }
   if (path === '/api/reports/data' && method === 'GET') return respond(await ccall(env, user, 'reportData', { from: url.searchParams.get('from'), to: url.searchParams.get('to') }));
+  if (path === '/api/reports/now' && method === 'GET') return respond(await ccall(env, user, 'reportNow', { days: url.searchParams.get('days') }));
   if (path === '/api/reports/settings' && method === 'PUT') return respond(await ccall(env, user, 'reportSettingsSave', await body(request)));
   if (path === '/api/dashboard/charts' && method === 'GET') return respond(await ccall(env, user, 'dashCharts', {}));
   if (path === '/api/warranty/customer-devices' && method === 'GET') return respond(await ccall(env, user, 'wrCustomerDevices', { customerId: url.searchParams.get('customer') }));
