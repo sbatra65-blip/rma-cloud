@@ -131,6 +131,14 @@ function SerialTable({ rows, onRemove, onRecheck }) {
   );
 }
 
+// State from the first two digits of a GSTIN.
+const GST_ST = { '01': 'Jammu and Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh', '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi',
+  '08': 'Rajasthan', '09': 'Uttar Pradesh', 10: 'Bihar', 11: 'Sikkim', 12: 'Arunachal Pradesh', 13: 'Nagaland', 14: 'Manipur', 15: 'Mizoram', 16: 'Tripura',
+  17: 'Meghalaya', 18: 'Assam', 19: 'West Bengal', 20: 'Jharkhand', 21: 'Odisha', 22: 'Chhattisgarh', 23: 'Madhya Pradesh', 24: 'Gujarat',
+  26: 'Dadra and Nagar Haveli and Daman and Diu', 27: 'Maharashtra', 29: 'Karnataka', 30: 'Goa', 31: 'Lakshadweep', 32: 'Kerala', 33: 'Tamil Nadu',
+  34: 'Puducherry', 35: 'Andaman and Nicobar Islands', 36: 'Telangana', 37: 'Andhra Pradesh', 38: 'Ladakh' };
+const gstState = (g) => (String(g || '').length >= 2 ? GST_ST[String(g).slice(0, 2)] || '' : '');
+
 function cameFromSite(sites) {
   try {
     if (sessionStorage.getItem('rp-ok') === '1') return true;
@@ -175,7 +183,8 @@ function Details({ q, verify, who, setWho, onStarted }) {
       const f = { cover: r.cover, match: !!p.match };
       setFound(f);
       setWho((w) => ({ ...w, token: r.token, serial: r.serial || w.serial, found: f,
-        company: w.company || (p.match ? p.company : ''), name: w.name || (p.match ? p.contact : ''), phone: w.phone || (p.match ? p.phone : '') }));
+        company: w.company || (p.match ? p.company : ''), name: w.name || (p.match ? p.contact : ''), phone: w.phone || (p.match ? p.phone : ''),
+        gstin: w.gstin || p.gstin || '', address: w.address || p.address || '', city: w.city || p.city || '', state: w.state || p.state || '', pin: w.pin || p.pin || '' }));
       setStage('me');
     } catch (x) {
       if (x.fields?.serial || x.fields?.email) setStage('id');
@@ -185,7 +194,8 @@ function Details({ q, verify, who, setWho, onStarted }) {
   async function save(e) {
     e.preventDefault(); setBusy('save');
     try {
-      await api('POST', `/api/repair/profile${q}`, { name: who.name, phone: who.phone, company: who.company, problem: who.problem }, { headers: { 'X-Repair-Token': who.token } });
+      await api('POST', `/api/repair/profile${q}`, { name: who.name, phone: who.phone, company: who.company, problem: who.problem, email: who.email,
+        gstin: who.gstin, address: who.address, city: who.city, state: who.state || gstState(who.gstin), pin: who.pin, consent: !!who.consent }, { headers: { 'X-Repair-Token': who.token } });
       onStarted(who.token, [who.serial]);
     } catch (x) {
       if (x.status === 401 || x.status === 409) { setWho((w) => ({ ...w, token: '', code: '' })); setStage('id'); setMsg(x.message); }
@@ -229,10 +239,21 @@ function Details({ q, verify, who, setWho, onStarted }) {
       <p className="small"><button type="button" className="linkbtn" onClick={() => {
         setWho((w) => ({ ...w, serial: '', token: '', code: '', found: null, extra: [] })); setFound(null); setStage('id'); setMsg('');
       }}><Icon name="refresh" size={14} /> Check another serial number</button></p>
-      {F({ k: 'company', label: 'Company', hint: found?.match ? '' : '(optional · any spelling is fine)', children: <input value={who.company} onChange={set('company')} autoComplete="organization" /> })}
+      {F({ k: 'company', label: 'Company', children: <input value={who.company} onChange={set('company')} autoComplete="organization" required /> })}
+      {F({ k: 'gstin', label: 'GSTIN', hint: '(if registered)', children: <input value={who.gstin || ''} maxLength={15} className="mono" placeholder="07ABCDE1234F1Z5"
+        onChange={(e) => { const g = e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 15); setWho({ ...who, gstin: g, state: who.state || gstState(g) }); setErrs({ ...errs, gstin: '' }); }} /> })}
+      {F({ k: 'address', label: 'Address', children: <textarea rows={2} value={who.address || ''} onChange={set('address')} autoComplete="street-address" placeholder="Building, street, area" /> })}
+      <div className="rp-row3">
+        {F({ k: 'city', label: 'City', children: <input value={who.city || ''} onChange={set('city')} autoComplete="address-level2" required /> })}
+        {F({ k: 'state', label: 'State', children: <input value={who.state || gstState(who.gstin)} onChange={set('state')} autoComplete="address-level1" /> })}
+        {F({ k: 'pin', label: 'PIN code', children: <input inputMode="numeric" maxLength={6} value={who.pin || ''} onChange={(e) => { setWho({ ...who, pin: e.target.value.replace(/\D/g, '').slice(0, 6) }); setErrs({ ...errs, pin: '' }); }} autoComplete="postal-code" required /> })}
+      </div>
       {F({ k: 'name', label: 'Your name', children: <input value={who.name} onChange={set('name')} autoComplete="name" required /> })}
       {F({ k: 'phone', label: 'Mobile', children: <input type="tel" value={who.phone} onChange={set('phone')} autoComplete="tel" required /> })}
+      {F({ k: 'email', label: 'Email', hint: '(for repair updates)', children: <input type="email" value={who.email} onChange={set('email')} autoComplete="email" /> })}
       {F({ k: 'problem', label: 'What is wrong?', hint: '(optional)', children: <textarea rows={2} value={who.problem} onChange={set('problem')} placeholder="White lines on labels, not printing, error light …" /> })}
+      <label className="check rp-consent"><input type="checkbox" checked={!!who.consent} onChange={(e) => setWho({ ...who, consent: e.target.checked })} />
+        <span>Send me updates and new product launches by email or WhatsApp. <small className="muted">You can ask us to stop at any time.</small></span></label>
       <button className="btn rp-go" disabled={!!busy}>{busy === 'save' ? 'Saving…' : 'Continue to photos'}</button>
     </form>
   );

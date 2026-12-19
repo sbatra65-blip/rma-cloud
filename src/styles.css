@@ -1195,3 +1195,7 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
   .rp-table tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px 0; border-bottom: 1px solid var(--line, #e2e8f0); }
   .rp-table td { border: 0; padding: 0; }
 }
+
+.rp-row3 { display: grid; grid-template-columns: 1.2fr 1.2fr 0.8fr; gap: 10px; }
+@media (max-width: 520px) { .rp-row3 { grid-template-columns: 1fr 1fr; } .rp-row3 > :first-child { grid-column: 1 / -1; } }
+.rp-consent { align-items: flex-start; margin: 6px 0 12px; }

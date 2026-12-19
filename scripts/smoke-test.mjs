@@ -1529,8 +1529,19 @@ console.log('Customer repair page');
   ok(r.status === 422 && /name and mobile/.test(r.data.fields?.items || ''), 'name and mobile needed before sending');
   r = await pub('POST', '/api/repair/profile', { name: 'Om', phone: '12' }, { headers: { 'X-Repair-Token': t2 } });
   ok(r.status === 422 && r.data.fields?.phone, 'profile checks the mobile');
+  r = await pub('POST', '/api/repair/profile', { name: 'Om', phone: '9876500000', company: 'Om Traders', city: 'Delhi', pin: '1100', gstin: '07ABC' }, { headers: { 'X-Repair-Token': t2 } });
+  ok(r.status === 422 && r.data.fields?.pin && r.data.fields?.gstin, 'PIN code and GSTIN format checked', JSON.stringify(r.data));
   r = await pub('POST', '/api/repair/profile', { name: 'Om', phone: '9876500000', company: 'Om Traders' }, { headers: { 'X-Repair-Token': t2 } });
-  ok(r.status === 200, 'profile saved');
+  ok(r.status === 422 && r.data.fields?.city && r.data.fields?.pin, 'city and PIN code needed');
+  r = await pub('POST', '/api/repair/profile', { name: 'Om', phone: '9876500000', company: 'Om Traders', gstin: '07aabcu9603r1zx', address: 'B-12, Okhla Phase 2', city: 'New Delhi', pin: '110020', consent: true }, { headers: { 'X-Repair-Token': t2 } });
+  ok(r.status === 200, 'profile saved with GSTIN, address and consent', JSON.stringify(r.data));
+  r = await pub('POST', '/api/repair/submit', { items: [{ serial: 'CPIMP0001' }] }, { headers: { 'X-Repair-Token': t2 } });
+  ok(r.status === 200 && r.data.ref, 'request with full details sent', JSON.stringify(r.data).slice(0, 200));
+  {
+    const res = await owner('GET', '/api/settings/repair/contacts.csv', undefined, { raw: true }).catch(() => null);
+    const txt = res ? await res.text() : '';
+    ok(res?.status === 200 && /GSTIN/.test(txt) && txt.includes('07AABCU9603R1ZX') && txt.includes('Delhi') && /"Yes"/.test(txt), 'contacts CSV with GSTIN, state from GSTIN and consent', txt.slice(0, 300));
+  }
   r = await pub('POST', '/api/repair/code', { serial: 'CPIMP0001', email: 'raj@importtest.example' });
   const c3 = r.data.devCode;
   r = await pub('POST', '/api/repair/start', { serial: 'cpimp0001', email: 'raj@importtest.example', code: c3 });
@@ -1554,7 +1565,7 @@ console.log('Customer repair page');
     ok(r.status === 422 && r.data.fields?.serial, `serial with code refused: ${bad.slice(0, 20)}`);
   }
   r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: '', company: '<b>x</b>' });
-  r = await pub('POST', '/api/repair/profile', { name: 'Om <script>', phone: '9876500000', company: '<img src=x>Acme' }, { headers: { 'X-Repair-Token': r.data.token } });
+  r = await pub('POST', '/api/repair/profile', { name: 'Om <script>', phone: '9876500000', company: '<img src=x>Acme', city: 'Pune', pin: '411001' }, { headers: { 'X-Repair-Token': r.data.token } });
   ok(r.status === 200, 'profile with angle brackets saved (brackets stripped)');
   r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: 'bad@' });
   ok(r.status === 422 && r.data.fields?.email, 'a typed email must look right');
@@ -1592,7 +1603,7 @@ console.log('Customer repair page');
   r = await pub('POST', '/api/repair/submit', { items: [{ group: 'z1', serial: 'RPZIP0001' }, { group: 'p1', serial: 'CPIMP0001' }] }, { headers: H });
   ok(r.status === 422 && /₹118/.test(r.data.fields?.payment || ''), 'printer not bought from us: fee must be paid first', JSON.stringify(r.data));
   r = await pub('POST', '/api/repair/submit', { items: [{ group: 'z1', serial: 'RPZIP0001' }, { group: 'p1', serial: 'CPIMP0001' }], payment: { utr: '4123 4567 8901' } }, { headers: H });
-  ok(r.status === 200 && r.data.fee?.total === 118 && r.data.fee.utr === '412345678901' && /^REQ-\d{4}-0001$/.test(r.data.ref) && r.data.printers.length === 2 && r.data.email === 'buyer@cust.example', 'request sent: reference and list', JSON.stringify(r.data));
+  ok(r.status === 200 && r.data.fee?.total === 118 && r.data.fee.utr === '412345678901' && /^REQ-\d{4}-000[12]$/.test(r.data.ref) && r.data.printers.length === 2 && r.data.email === 'buyer@cust.example', 'request sent: reference and list', JSON.stringify(r.data));
   const ref = r.data.ref;
   r = await owner('GET', '/api/drafts');
   const ds = r.data.drafts.filter((d) => d.rq_ref === ref);

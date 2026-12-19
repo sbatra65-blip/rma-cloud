@@ -376,6 +376,8 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
           {draft && <p className="muted">From {draft.source_name || 'a photo zip'} · made by {draft.created_by} on {fmtMs(draft.created_at)}. No RMA number yet and the customer has not been emailed. Check every field, then Accept — all the normal RMA checks run.</p>}
           {draft?.rq_ref && <div className="panel" style={{ marginTop: 8 }}><b>Sent by the customer ({draft.rq_ref})</b>
             <div className="small">{draft.rq_name} · {draft.rq_email} · {draft.rq_phone}{draft.rq_company ? ` · typed company: ${draft.rq_company}` : ''}</div>
+            {(draft.rq_gstin || draft.rq_address) && <div className="small">{draft.rq_gstin ? <>GSTIN <span className="mono">{draft.rq_gstin}</span></> : null}{draft.rq_gstin && draft.rq_address ? ' · ' : ''}{draft.rq_address || ''}</div>}
+            {draft.rq_consent && <div className="small ok-text">Agreed to receive updates and new product launches</div>}
             {draft.check?.sale && <div className="small">Zoho invoice {draft.check.sale.invoice_no} ({fmtDate(draft.check.sale.invoice_date)}) to <b>{draft.check.sale.customer_name}</b></div>}
             {draft.rq_problem && <div className="small">Problem: {draft.rq_problem}</div>}
             {draft.rq_flags && <div className="small err-text">Check: {draft.rq_flags}</div>}</div>}

@@ -179,6 +179,8 @@ export function RepairPagePanel({ code }) {
           <div className="row" style={{ gap: 8, marginTop: 10 }}><button type="button" className="btn primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></div>
           <p className="small" style={{ marginTop: 10 }}>Link for your website: <a href={link} target="_blank" rel="noreferrer" className="mono">{link}</a> · Guide: <a href={`${link}/help`} target="_blank" rel="noreferrer">{link}/help</a></p>
           <p className="muted small">{c.requests ? `${c.requests} request${c.requests === 1 ? '' : 's'} so far${c.lastRequest ? `, last ${fmtMs(c.lastRequest, true)}` : ''}.` : 'No requests yet.'}</p>
+          {c.requests > 0 && <p className="small"><a className="btn ghost small" href="/api/settings/repair/contacts.csv" download>Download customer contacts (CSV)</a>
+            <span className="muted"> Company, GSTIN, address, mobile, email and whether they agreed to updates and new product launches.</span></p>}
         </>
       )}
     </section>

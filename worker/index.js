@@ -983,6 +983,16 @@ async function handle(request, env, ctx) {
     if (!(user.modules || []).includes('repair')) return json({ allowed: false });
     return respond(await ccall(env, user, 'repairSettings', {}).then((r) => ({ ...r, allowed: true })));
   }
+  if (path === '/api/settings/repair/contacts.csv' && method === 'GET') {
+    if (!(user.modules || []).includes('repair')) return err(403, 'The customer repair page is not part of your plan.');
+    const rows = await ccall(env, user, 'repairContacts', {});
+    const cell = (v) => { let t = String(v ?? ''); if (/^[=+\-@]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
+    const head = ['Request', 'Date', 'Company', 'GSTIN', 'Name', 'Mobile', 'Email', 'Address', 'City', 'State', 'PIN', 'Updates & launches', 'Printers', 'Serials'];
+    const body = rows.map((x) => [x.ref, new Date(x.at).toISOString().slice(0, 10), x.company, x.gstin, x.name, x.phone, x.email, x.address, x.city, x.state, x.pin,
+      x.consent ? 'Yes' : 'No', x.printers, x.serials].map(cell).join(','));
+    return new Response('\ufeff' + [head.map(cell).join(','), ...body].join('\r\n'), { headers: { 'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="repair-page-contacts.csv"', 'Cache-Control': 'no-store' } });
+  }
   if (path === '/api/settings/repair' && method === 'PUT') {
     if (!(user.modules || []).includes('repair')) return err(403, 'The customer repair page is not part of your plan. Ask TrackMyRMA to add it.');
     return respond(await ccall(env, user, 'repairSave', await body(request)));
@@ -1884,6 +1894,8 @@ function repairStaffMail({ to, r, appUrl }) {
 <p>A customer sent ${r.printers.length} printer${r.printers.length === 1 ? '' : 's'} for repair on the repair page. Request <b>${htmlEsc(r.ref)}</b>.</p>
 <table style="font-size:13px"><tr><td style="color:#666;padding-right:12px">Name</td><td>${htmlEsc(c.name)}</td></tr><tr><td style="color:#666">Email</td><td>${htmlEsc(c.email)}</td></tr>
 <tr><td style="color:#666">Mobile</td><td>${htmlEsc(c.phone)}</td></tr><tr><td style="color:#666">Company (as typed)</td><td>${htmlEsc(c.company || '—')}</td></tr>
+<tr><td style="color:#666">GSTIN</td><td>${htmlEsc(c.gstin || '—')}</td></tr><tr><td style="color:#666">Address</td><td>${htmlEsc(c.address || '—')}</td></tr>
+<tr><td style="color:#666">Updates &amp; launches</td><td>${c.consent ? 'Yes, agreed' : 'No'}</td></tr>
 <tr><td style="color:#666">Problem</td><td>${htmlEsc(c.problem || '—')}</td></tr></table>
 <p></p><table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px"><tr style="background:#f3f2f8"><th>#</th><th align="left">Serial number</th><th align="left">Model</th><th align="left">Status</th></tr>${rows}</table>
 ${r.fee ? `<p><b>Processing fee ₹${r.fee.total.toFixed(2)}</b> (₹${r.fee.base} + GST ${r.fee.gst}% × ${r.fee.count} printer${r.fee.count === 1 ? '' : 's'} not found in our records): ${r.fee.utr ? `UTR <b>${htmlEsc(r.fee.utr)}</b>` : 'no UTR given'}${r.fee.screenshot ? ', screenshot on the draft' : ''}. Confirm it in the bank before accepting.</p>` : ''}
@@ -1895,7 +1907,7 @@ ${r.fee ? `<p><b>Processing fee ₹${r.fee.total.toFixed(2)}</b> (₹${r.fee.bas
 async function repairRoute(request, env, ctx, url, path, method, client) {
   const slug = String(url.searchParams.get('c') || '').trim().slice(0, 12);
   const co = await dcall(env, 'repairResolve', { slug });
-  if (co?.home && env.REPAIR_HOME_DEFAULTS) await repairPC(env, co.id, 'repairSeed', { defaults: env.REPAIR_HOME_DEFAULTS });
+  if (co?.home && env.REPAIR_HOME_DEFAULTS) await repairPC(env, co.id, 'repairSeed', { defaults: env.REPAIR_HOME_DEFAULTS, patch: env.REPAIR_HOME_PATCH || '' });
   const closed = () => err(404, 'This page is not available. Please contact your service provider.');
   if (path === '/api/repair/info' && method === 'GET') {
     await dcall(env, 'trackLimit', { ip: `repair:${client.ip}`, max: 600 });
@@ -1926,7 +1938,8 @@ async function repairRoute(request, env, ctx, url, path, method, client) {
   }
   if (path === '/api/repair/profile' && method === 'POST') {
     const b = await body(request);
-    return json(await repairPC(env, co.id, 'repairProfile', { token: request.headers.get('X-Repair-Token') || '', name: b.name, phone: b.phone, company: b.company, problem: b.problem }));
+    return json(await repairPC(env, co.id, 'repairProfile', { token: request.headers.get('X-Repair-Token') || '', name: b.name, phone: b.phone, company: b.company, problem: b.problem,
+      email: b.email, gstin: b.gstin, address: b.address, city: b.city, state: b.state, pin: b.pin, consent: !!b.consent }));
   }
   const token = String(request.headers.get('X-Repair-Token') || '').slice(0, 64);
   if (path === '/api/repair/photo' && method === 'POST') {

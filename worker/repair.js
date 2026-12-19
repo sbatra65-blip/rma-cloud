@@ -47,6 +47,14 @@ export function partFromWords(t) {
 const PUBLIC_MAIL = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.in', 'yahoo.in', 'hotmail.com', 'outlook.com', 'live.com', 'msn.com',
   'rediffmail.com', 'rediff.com', 'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com', 'zoho.com', 'zohomail.in', 'ymail.com', 'mail.com', 'gmx.com']);
 
+const GSTIN_RE = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+const GST_STATE = { '01': 'Jammu and Kashmir', '02': 'Himachal Pradesh', '03': 'Punjab', '04': 'Chandigarh', '05': 'Uttarakhand', '06': 'Haryana', '07': 'Delhi',
+  '08': 'Rajasthan', '09': 'Uttar Pradesh', 10: 'Bihar', 11: 'Sikkim', 12: 'Arunachal Pradesh', 13: 'Nagaland', 14: 'Manipur', 15: 'Mizoram', 16: 'Tripura',
+  17: 'Meghalaya', 18: 'Assam', 19: 'West Bengal', 20: 'Jharkhand', 21: 'Odisha', 22: 'Chhattisgarh', 23: 'Madhya Pradesh', 24: 'Gujarat',
+  26: 'Dadra and Nagar Haveli and Daman and Diu', 27: 'Maharashtra', 29: 'Karnataka', 30: 'Goa', 31: 'Lakshadweep', 32: 'Kerala', 33: 'Tamil Nadu',
+  34: 'Puducherry', 35: 'Andaman and Nicobar Islands', 36: 'Telangana', 37: 'Andhra Pradesh', 38: 'Ladakh' };
+const fullAddress = (s) => [s.address, s.city, s.state, s.pin].filter(Boolean).join(', ');
+
 export function migrateRepair(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS repair_codes (email TEXT PRIMARY KEY, hash TEXT NOT NULL, expires INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0,
     sent_at INTEGER NOT NULL, sends TEXT)`);
@@ -62,7 +70,11 @@ export function migrateRepair(sql) {
   if (cols.length) {
     const sc = sql.exec('PRAGMA table_info(repair_sessions)').toArray().map((c) => c.name);
     if (!sc.includes('serial')) sql.exec('ALTER TABLE repair_sessions ADD COLUMN serial TEXT');
-    for (const c of ['rq_ref', 'rq_name', 'rq_email', 'rq_phone', 'rq_company', 'rq_problem', 'rq_cover', 'rq_flags', 'rq_fee', 'rq_utr']) {
+    // Full customer details (GSTIN, address) and consent to receive updates / new product launches.
+    for (const c of ['gstin', 'address', 'city', 'state', 'pin', 'consent']) if (!sc.includes(c)) sql.exec(`ALTER TABLE repair_sessions ADD COLUMN ${c} TEXT`);
+    const rc = sql.exec('PRAGMA table_info(repair_requests)').toArray().map((c) => c.name);
+    for (const c of ['gstin', 'address', 'city', 'state', 'pin', 'consent']) if (!rc.includes(c)) sql.exec(`ALTER TABLE repair_requests ADD COLUMN ${c} TEXT`);
+    for (const c of ['rq_ref', 'rq_name', 'rq_email', 'rq_phone', 'rq_company', 'rq_problem', 'rq_cover', 'rq_flags', 'rq_fee', 'rq_utr', 'rq_gstin', 'rq_address', 'rq_consent']) {
       if (!cols.includes(c)) sql.exec(`ALTER TABLE rma_drafts ADD COLUMN ${c} TEXT`);
     }
   }
@@ -114,7 +126,21 @@ export const repairMethods = {
 
   // Home company only: switch the page on once with the defaults from env REPAIR_HOME_DEFAULTS.
   // Runs only while no repair setting has ever been saved, so an Admin's later choice (even "off") always wins.
-  repairSeed({ defaults } = {}) {
+  repairSeed({ defaults, patch } = {}) {
+    const seeded = this.repairSeedDefaults(defaults);
+    // A one-time change for the home company (env REPAIR_HOME_PATCH with an "id"), e.g. switching the fee off. Runs after the first seed.
+    if (patch) {
+      let pt = null; try { pt = JSON.parse(patch); } catch { pt = null; }
+      if (pt?.id && this.one("SELECT value FROM meta WHERE key = 'repair:patch'")?.value !== String(pt.id)) {
+        const set = (k, v) => this.sql.exec('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', k, v);
+        if (pt.fee !== undefined) set('repair:fee', String(Math.max(0, Math.round(Number(pt.fee) || 0))));
+        set('repair:patch', String(pt.id));
+        this.audit(null, 'repair_page_settings', 'settings', null, { patch: pt.id, fee: pt.fee, by: 'home company update' });
+      }
+    }
+    return seeded;
+  },
+  repairSeedDefaults(defaults) {
     if (this.one("SELECT value FROM meta WHERE key = 'repair:on'")) return { seeded: false };
     let d = {};
     try { d = JSON.parse(defaults || '{}') || {}; } catch { return { seeded: false }; }
@@ -216,17 +242,28 @@ export const repairMethods = {
     const ok = mails.includes(email) || (ed && !PUBLIC_MAIL.has(ed) && mails.some((m) => dom(m) === ed));
     // Printer found: the company is filled in. The contact person and phone only for the customer's own email.
     const city = cust?.city || device?.customer_city || '';
-    if (!ok) return { found: true, match: true, company: name, contact: '', phone: '', city };
-    return { found: true, match: true, company: cust.name, contact: cust.contact_name || '', phone: cust.phone || '', city };
+    if (!ok) return { found: true, match: true, company: name, contact: '', phone: '', city, state: cust?.state || '' };
+    return { found: true, match: true, company: cust.name, contact: cust.contact_name || '', phone: cust.phone || '', city,
+      gstin: cust.gstin || '', address: cust.address || '', state: cust.state || '', pin: cust.postal || '' };
   },
-  async repairProfile({ token, name, phone, company, problem }) {
+  async repairProfile({ token, name, phone, company, problem, email, gstin, address, city, state, pin, consent }) {
     const s = await this.repairSession(token);
     const errors = {};
+    const gst = String(gstin || '').toUpperCase().replace(/\s+/g, '');
+    if (gst && !GSTIN_RE.test(gst)) errors.gstin = 'GSTIN should be 15 characters, like 07ABCDE1234F1Z5';
+    const pc = String(pin || '').replace(/\D/g, '');
+    if (!/^[1-9]\d{5}$/.test(pc)) errors.pin = 'Enter the 6-digit PIN code';
+    const ct = plain(city, 60); if (!ct) errors.city = 'Enter your city';
+    if (!plain(company, 120)) errors.company = 'Enter your company name';
+    const em = String(email ?? s.email ?? '').trim().toLowerCase();
+    if (em && !EMAIL_RE.test(em)) errors.email = 'Enter a valid email address';
     const nm = plain(name, 80); if (!nm) errors.name = 'Enter your name';
     const ph = String(phone || '').replace(/[^\d+]/g, ''); if (ph.replace(/\D/g, '').length < 10) errors.phone = 'Enter your mobile number';
     if (Object.keys(errors).length) throw new ValidationError(errors);
-    this.sql.exec('UPDATE repair_sessions SET name = ?, phone = ?, company = ?, problem = ? WHERE token_hash = ?', nm, ph.slice(0, 20),
-      plain(company, 120) || null, plain(problem, 500) || null, s.token_hash);
+    const st = plain(state, 40) || (gst ? GST_STATE[gst.slice(0, 2)] || '' : '');
+    this.sql.exec(`UPDATE repair_sessions SET name = ?, phone = ?, company = ?, problem = ?, email = ?, gstin = ?, address = ?, city = ?, state = ?, pin = ?, consent = ?
+      WHERE token_hash = ?`, nm, ph.slice(0, 20), plain(company, 120) || null, plain(problem, 500) || null, em, gst || null, plain(address, 300) || null,
+    ct, st || null, pc, consent ? new Date().toISOString() : null, s.token_hash);
     return { ok: true };
   },
   async repairSession(token) {
@@ -337,10 +374,10 @@ export const repairMethods = {
       const payHere = feeEach && cover.kind === 'notfound';
       if (payHere) flags.push(`Fee ₹${feeEach}: confirm payment${utr ? ` (UTR ${utr})` : ''}${shots.length ? ' · screenshot attached' : ''} before accepting`);
       this.sql.exec(`INSERT INTO rma_drafts (printer_sn, printer_sn_norm, faulty_part, source_name, config_json, created_at, created_by, updated_at, updated_by,
-        rq_ref, rq_name, rq_email, rq_phone, rq_company, rq_problem, rq_cover, rq_flags, rq_fee, rq_utr) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        rq_ref, rq_name, rq_email, rq_phone, rq_company, rq_problem, rq_cover, rq_flags, rq_fee, rq_utr, rq_gstin, rq_address, rq_consent) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       it.sn, snNorm(it.sn), part, `Customer request ${ref}${it.group && it.group !== it.sn ? ` · ${it.group}` : ''}`, g.config ? JSON.stringify(g.config) : null,
       now, `Customer: ${s.name}`, now, `Customer: ${s.name}`, ref, s.name, s.email, s.phone, s.company, s.problem, cover.text, flags.join(' · ') || null,
-      payHere ? String(feeEach) : null, payHere ? utr || null : null);
+      payHere ? String(feeEach) : null, payHere ? utr || null : null, s.gstin || null, fullAddress(s) || null, s.consent ? 'yes' : null);
       const draftId = this.one('SELECT last_insert_rowid() AS id').id;
       // The payment screenshot goes with the first printer that pays the fee.
       if (payHere && shots.length && !out.some((o) => o.paid)) {
@@ -357,8 +394,9 @@ export const repairMethods = {
       }
       out.push({ serial: it.sn, model: g.model || cover.model || '', status: cover.text, draftId, paid: payHere ? feeEach : 0 });
     }
-    this.sql.exec('INSERT INTO repair_requests (ref, at, email, name, phone, company, problem, printers, serials) VALUES (?,?,?,?,?,?,?,?,?)',
-      ref, now, s.email, s.name, s.phone, s.company, s.problem, out.length, out.map((x) => x.serial).join(','));
+    this.sql.exec(`INSERT INTO repair_requests (ref, at, email, name, phone, company, problem, printers, serials, gstin, address, city, state, pin, consent)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ref, now, s.email, s.name, s.phone, s.company, s.problem, out.length, out.map((x) => x.serial).join(','),
+    s.gstin || null, s.address || null, s.city || null, s.state || null, s.pin || null, s.consent || null);
     this.sql.exec('UPDATE repair_sessions SET submitted_ref = ? WHERE token_hash = ?', ref, s.token_hash);
     // Photos uploaded but not sent (a printer the customer removed) are dropped.
     const left = this.all('SELECT id, store FROM repair_files WHERE token_hash = ?', s.token_hash);
@@ -367,8 +405,14 @@ export const repairMethods = {
     this.audit({ name: `Customer: ${s.name}`, email: s.email, role: 'Customer' }, 'repair_request', 'draft', null, { ref, printers: out.length });
     const cfg = this.repairCfg();
     return { ref, printers: out, fee: feeTotal ? { each: feeEach, base: cfg0.fee, gst: cfg0.gst, note: cfg0.feeNote, count: strangers.length, total: feeTotal, utr, screenshot: shots.length > 0 } : null,
-      customer: { name: s.name, email: s.email, phone: s.phone, company: s.company, problem: s.problem },
+      customer: { name: s.name, email: s.email, phone: s.phone, company: s.company, problem: s.problem, gstin: s.gstin || '', address: fullAddress(s), consent: !!s.consent },
       notify: cfg.notify, promo: cfg.promo, r2Dropped: left.filter((f) => f.store === 'r2').map((f) => f.id) };
+  },
+  // Everyone who sent printers on the repair page, newest first; "updates" = agreed to receive updates and new product launches.
+  repairContacts() {
+    migrateRepair(this.sql);
+    return this.all(`SELECT ref, at, company, gstin, name, phone, email, address, city, state, pin, consent, printers, serials
+      FROM repair_requests ORDER BY at DESC LIMIT 5000`);
   },
   // Uploads never sent are cleared after a day (called from the daily job).
   repairPurge() {
