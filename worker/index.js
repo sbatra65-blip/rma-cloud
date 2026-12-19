@@ -1901,7 +1901,7 @@ async function repairRoute(request, env, ctx, url, path, method, client) {
     await dcall(env, 'trackLimit', { ip: `repair:${client.ip}`, max: 600 });
     if (!co) return json({ open: false });
     const i = await repairPC(env, co.id, 'repairInfo', {});
-    return json({ open: !!i.open, companyName: i.open ? co.name : null, slug: co.slug, fee: i.fee || 0, gst: i.gst ?? 18, upi: i.upi || '', payee: i.payee || co.name, bank: i.bank || '', feeNote: i.feeNote || '' }, 200, { 'Cache-Control': 'no-store' });
+    return json({ open: !!i.open, companyName: i.open ? co.name : null, slug: co.slug, verify: !!i.verify, fee: i.fee || 0, gst: i.gst ?? 18, upi: i.upi || '', payee: i.payee || co.name, bank: i.bank || '', feeNote: i.feeNote || '' }, 200, { 'Cache-Control': 'no-store' });
   }
   if (!co) return closed();
   if (path === '/api/repair/code' && method === 'POST') {
@@ -1920,6 +1920,7 @@ async function repairRoute(request, env, ctx, url, path, method, client) {
   if (path === '/api/repair/start' && method === 'POST') {
     await dcall(env, 'trackLimit', { ip: `repair-start:${client.ip}`, max: 30 });
     const b = await body(request);
+    if (b.website) return err(400, 'Please try again.'); // bots fill the hidden field
     return json(await repairPC(env, co.id, 'repairStart', { email: b.email, code: b.code, name: b.name, phone: b.phone, company: b.company, problem: b.problem,
       ...(b.serial !== undefined ? { serial: b.serial } : {}) }));
   }
@@ -1996,6 +1997,7 @@ async function repairRoute(request, env, ctx, url, path, method, client) {
   if (path === '/api/repair/submit' && method === 'POST') {
     await dcall(env, 'trackLimit', { ip: `repair-start:${client.ip}`, max: 30 });
     const b = await body(request);
+    if (b.website) return err(400, 'Please try again.'); // bots fill the hidden field
     const r = await repairPC(env, co.id, 'repairSubmit', { token, items: b.items, payment: b.payment || {} });
     if (env.FILES && r.r2Dropped?.length) ctx.waitUntil(Promise.all(r.r2Dropped.map((id) => env.FILES.delete(`co/${co.id}/photo/${id}`))));
     const app = await appOrigin(env, url);

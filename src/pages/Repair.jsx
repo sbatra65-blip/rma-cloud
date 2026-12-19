@@ -59,7 +59,7 @@ export default function Repair({ path }) {
         {!info ? <p className="muted">Loading…</p>
           : help ? <HelpGuide slug={slug} full />
             : !info.open ? <section className="rp-card"><h1>This page isn't available</h1><p>Please contact your service provider to send printers for repair.</p></section>
-              : <Flow slug={slug} companyName={info.companyName} pay={info.fee > 0 && info.upi ? { fee: info.fee, gst: info.gst ?? 18, upi: info.upi, payee: info.payee, bank: info.bank, note: info.feeNote } : null} />}
+              : <Flow slug={slug} companyName={info.companyName} verify={!!info.verify} pay={info.fee > 0 && info.upi ? { fee: info.fee, gst: info.gst ?? 18, upi: info.upi, payee: info.payee, bank: info.bank, note: info.feeNote } : null} />}
       </main>
       <p className="rp-foot">Powered by <a href="https://www.trackmyrma.com">TrackMyRMA</a> · <a href="/privacy">Privacy</a></p>
     </div>
@@ -71,7 +71,7 @@ function Steps({ at }) {
   return <ol className="rp-steps">{s.map((t, i) => <li key={t} className={i <= at ? 'on' : ''} aria-current={i === at ? 'step' : undefined}>{i + 1} {t}</li>)}</ol>;
 }
 
-function Flow({ slug, companyName, pay }) {
+function Flow({ slug, companyName, pay, verify }) {
   const q = slug ? `?c=${slug}` : '';
   const [step, setStep] = useState(0);
   const [token, setToken] = useState('');
@@ -83,7 +83,7 @@ function Flow({ slug, companyName, pay }) {
       <Steps at={step} />
       <div className="rp-grid">
         <section className="rp-card">
-          {step === 0 && <Details q={q} who={who} setWho={setWho} onStarted={(t, sn) => {
+          {step === 0 && <Details q={q} verify={verify} who={who} setWho={setWho} onStarted={(t, sn) => {
             setToken(t);
             if (!printers.length) setPrinters([{ key: `p${Date.now()}`, label: sn || 'Printer 1', nameSerial: sn || '', files: [] }]);
             setStep(1);
@@ -98,7 +98,7 @@ function Flow({ slug, companyName, pay }) {
   );
 }
 
-function Details({ q, who, setWho, onStarted }) {
+function Details({ q, verify, who, setWho, onStarted }) {
   // Serial number first, then the emailed code; the printer is checked against our records
   // and, when the email belongs to that customer, the company details are filled in.
   const [errs, setErrs] = useState({});
@@ -108,16 +108,18 @@ function Details({ q, who, setWho, onStarted }) {
   const [found, setFound] = useState(who.found || null);
   const set = (k) => (e) => { setWho({ ...who, [k]: e.target.value }); setErrs({ ...errs, [k]: '' }); };
   async function sendCode(e) {
-    e?.preventDefault(); setMsg(''); setBusy('code');
+    e?.preventDefault(); setMsg('');
+    if (!verify) { verify0(); return; }
+    setBusy('code');
     try {
       await post(`/api/repair/code${q}`, { serial: who.serial, email: who.email, website: who.website });
       setStage('code'); setMsg(`We sent a 6-digit code to ${who.email}. It can take a minute; check spam too.`);
     } catch (x) { setErrs(x.fields || { email: x.message }); } finally { setBusy(''); }
   }
-  async function verify(e) {
-    e.preventDefault(); setBusy('verify');
+  async function verify0(e) {
+    e?.preventDefault(); setBusy('verify');
     try {
-      const r = await post(`/api/repair/start${q}`, { email: who.email, code: who.code, serial: who.serial });
+      const r = await post(`/api/repair/start${q}`, { email: who.email, code: who.code, serial: who.serial, website: who.website });
       const p = r.prefill || {};
       const f = { cover: r.cover, match: !!p.match };
       setFound(f);
@@ -147,14 +149,14 @@ function Details({ q, who, setWho, onStarted }) {
       <p className="muted small">Start with the serial number on the printer label (back or bottom). Sending more than one printer? Add the others in the next step.</p>
       <input type="text" name="website" value={who.website} onChange={set('website')} tabIndex={-1} autoComplete="off" className="hp" aria-hidden="true" />
       {F({ k: 'serial', label: 'Serial number', children: <input value={who.serial} onChange={(e) => { setWho({ ...who, serial: e.target.value.toUpperCase() }); setErrs({ ...errs, serial: '' }); }} autoCapitalize="characters" spellCheck={false} className="mono" placeholder="e.g. TEBT25301453" required /> })}
-      {F({ k: 'email', label: 'Your email', hint: '(we send a code to confirm it)', children: <input type="email" value={who.email} onChange={set('email')} autoComplete="email" required /> })}
+      {F({ k: 'email', label: 'Your email', hint: verify ? '(we send a code to confirm it)' : '(for updates on this repair)', children: <input type="email" value={who.email} onChange={set('email')} autoComplete="email" required /> })}
       {msg && <p className="small warn-text" role="status">{msg}</p>}
-      <button className="btn rp-go" disabled={!!busy || !who.serial || !who.email}>{busy ? 'Sending code…' : 'Send code'}</button>
+      <button className="btn rp-go" disabled={!!busy || !who.serial || !who.email}>{verify ? (busy ? 'Sending code…' : 'Send code') : (busy ? 'Checking…' : 'Continue')}</button>
       <p className="muted small" style={{ marginTop: 10 }}><Icon name="lock" size={14} /> Your photos and details are used only for this repair. <a href="/privacy">Privacy</a></p>
     </form>
   );
   if (stage === 'code') return (
-    <form onSubmit={verify} noValidate>
+    <form onSubmit={verify0} noValidate>
       <h1>Enter the code</h1>
       {msg && <p className="small ok-text" role="status">{msg}</p>}
       <p className="small">Serial <b className="mono">{who.serial}</b> · {who.email} <button type="button" className="linkbtn" onClick={() => { setStage('id'); setMsg(''); }}>Change</button></p>
@@ -171,7 +173,7 @@ function Details({ q, who, setWho, onStarted }) {
       <h1>Your details</h1>
       <p className="small">Serial <b className="mono">{who.serial}</b>{' '}
         {pill && <span className={`pill ${pill === 'covered' || pill === 'warranty' ? 'ok' : pill === 'ended' ? 'warn' : ''}`}>{found.cover.text}</span>}</p>
-      {found?.match && <p className="small ok-text" role="status"><Icon name="check" size={14} /> We found your company in our records and filled in your details. Change anything that is not right.</p>}
+      {found?.match && <p className="small ok-text" role="status"><Icon name="check" size={14} /> We found this printer in our records and filled in your company. Change anything that is not right.</p>}
       {F({ k: 'company', label: 'Company', hint: found?.match ? '' : '(optional · any spelling is fine)', children: <input value={who.company} onChange={set('company')} autoComplete="organization" /> })}
       {F({ k: 'name', label: 'Your name', children: <input value={who.name} onChange={set('name')} autoComplete="name" required /> })}
       {F({ k: 'phone', label: 'Mobile', children: <input type="tel" value={who.phone} onChange={set('phone')} autoComplete="tel" required /> })}

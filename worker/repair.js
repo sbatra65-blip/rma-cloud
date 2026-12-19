@@ -66,7 +66,7 @@ export const repairMethods = {
   repairCfg() {
     const g = (k, d = '') => this.one('SELECT value FROM meta WHERE key = ?', `repair:${k}`)?.value ?? d;
     return { on: g('on', '0') === '1', notify: g('notify', '').split(',').map((x) => x.trim()).filter(Boolean), promo: g('promo', ''),
-      fee: Number(g('fee', '0')) || 0, gst: g('gst', '18') === '' ? 18 : Number(g('gst', '18')), upi: g('upi', ''), payee: g('payee', ''), bank: g('bank', ''), feeNote: g('fee_note', '₹100 is adjustable: we will give you ₹100 off your next purchase from us — a new printer, labels or ribbons.') };
+      fee: Number(g('fee', '0')) || 0, gst: g('gst', '18') === '' ? 18 : Number(g('gst', '18')), upi: g('upi', ''), payee: g('payee', ''), bank: g('bank', ''), verify: g('verify', '0') === '1', feeNote: g('fee_note', '₹100 is adjustable: we will give you ₹100 off your next purchase from us — a new printer, labels or ribbons.') };
   },
   // Staff (Admin): settings on the Automations page.
   repairSettings() {
@@ -75,7 +75,7 @@ export const repairMethods = {
       ? this.one('SELECT COUNT(*) AS n, MAX(at) AS last FROM repair_requests') : { n: 0, last: null };
     return { ...c, bulkOn: this.bulkOn(), requests: n.n, lastRequest: n.last };
   },
-  repairSave(user, { on, notify, promo, fee, gst, upi, payee, bank, feeNote } = {}) {
+  repairSave(user, { on, notify, promo, fee, gst, upi, payee, bank, feeNote, verify } = {}) {
     const gstPct = gst === '' || gst === null || gst === undefined ? 18 : Number(gst);
     if (!Number.isFinite(gstPct) || gstPct < 0 || gstPct > 28) throw new ValidationError({ gst: 'GST % between 0 and 28' });
     const amt = fee === '' || fee === null || fee === undefined ? 0 : Number(fee);
@@ -92,6 +92,7 @@ export const repairMethods = {
     const set = (k, v) => this.sql.exec('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', `repair:${k}`, v);
     set('on', on ? '1' : '0'); set('notify', list.join(',')); set('promo', String(promo || '').trim().slice(0, 200));
     set('fee', String(Math.round(amt))); set('gst', String(gstPct)); set('upi', vpa); set('payee', String(payee || '').trim().slice(0, 60));
+    if (verify !== undefined) set('verify', verify ? '1' : '0');
     set('bank', String(bank || '').trim().slice(0, 300)); if (feeNote !== undefined) set('fee_note', String(feeNote || '').trim().slice(0, 300));
     this.audit(user, 'repair_page_settings', 'settings', null, { on: !!on, notify: list, fee: Math.round(amt), upi: vpa ? 'set' : '' });
     return this.repairSettings();
@@ -124,7 +125,7 @@ export const repairMethods = {
   repairInfo() {
     const c = this.repairCfg();
     const open = this.repairOpen();
-    return { open, ...(open && c.fee > 0 && c.upi ? { fee: c.fee, gst: c.gst, upi: c.upi, payee: c.payee, bank: c.bank, feeNote: c.feeNote } : {}) };
+    return { open, verify: c.verify, ...(open && c.fee > 0 && c.upi ? { fee: c.fee, gst: c.gst, upi: c.upi, payee: c.payee, bank: c.bank, feeNote: c.feeNote } : {}) };
   },
   async repairCodeMake({ email, serial }) {
     if (!this.repairOpen()) throw err(403, 'This page is not available.');
@@ -156,16 +157,20 @@ export const repairMethods = {
     const ph = String(phone || '').replace(/[^\d+]/g, ''); if (ph.replace(/\D/g, '').length < 10 && !later) errors.phone = 'Enter your mobile number';
     const sn = String(serial || '').trim().toUpperCase().replace(/\s+/g, '').slice(0, 60);
     if (later && snNorm(sn).length < 5) errors.serial = 'Type the serial number from the printer label';
-    if (!/^\d{6}$/.test(String(code || '').trim())) errors.code = 'Enter the 6-digit code from the email';
+    // Email code only when the Admin asks for it (Automations → Customer repair page); off by default.
+    const needCode = this.repairCfg().verify || !later;
+    if (needCode && !/^\d{6}$/.test(String(code || '').trim())) errors.code = 'Enter the 6-digit code from the email';
     if (Object.keys(errors).length) throw new ValidationError(errors);
-    const row = this.one('SELECT * FROM repair_codes WHERE email = ?', e);
-    if (!row || row.expires < Date.now()) throw new ValidationError({ code: 'The code has expired. Send a new one.' });
-    if (row.tries >= 5) throw new ValidationError({ code: 'Too many wrong codes. Send a new one.' });
-    if (row.hash !== await sha(`${e}:${String(code).trim()}`)) {
-      this.sql.exec('UPDATE repair_codes SET tries = tries + 1 WHERE email = ?', e);
-      throw new ValidationError({ code: 'That code is not right. Check the latest email.' });
+    if (needCode) {
+      const row = this.one('SELECT * FROM repair_codes WHERE email = ?', e);
+      if (!row || row.expires < Date.now()) throw new ValidationError({ code: 'The code has expired. Send a new one.' });
+      if (row.tries >= 5) throw new ValidationError({ code: 'Too many wrong codes. Send a new one.' });
+      if (row.hash !== await sha(`${e}:${String(code).trim()}`)) {
+        this.sql.exec('UPDATE repair_codes SET tries = tries + 1 WHERE email = ?', e);
+        throw new ValidationError({ code: 'That code is not right. Check the latest email.' });
+      }
+      this.sql.exec('DELETE FROM repair_codes WHERE email = ?', e);
     }
-    this.sql.exec('DELETE FROM repair_codes WHERE email = ?', e);
     const token = randomToken();
     const now = Date.now();
     this.sql.exec('INSERT INTO repair_sessions (token_hash, email, name, phone, company, problem, created_at, expires, serial) VALUES (?,?,?,?,?,?,?,?,?)',
@@ -191,8 +196,10 @@ export const repairMethods = {
     const dom = (x) => x.split('@')[1] || '';
     const ed = dom(email);
     const ok = mails.includes(email) || (ed && !PUBLIC_MAIL.has(ed) && mails.some((m) => dom(m) === ed));
-    if (!ok) return { found: true, match: false };
-    return { found: true, match: true, company: cust.name, contact: cust.contact_name || '', phone: cust.phone || '', city: cust.city || '' };
+    // Printer found: the company is filled in. The contact person and phone only for the customer's own email.
+    const city = cust?.city || device?.customer_city || '';
+    if (!ok) return { found: true, match: true, company: name, contact: '', phone: '', city };
+    return { found: true, match: true, company: cust.name, contact: cust.contact_name || '', phone: cust.phone || '', city };
   },
   async repairProfile({ token, name, phone, company, problem }) {
     const s = await this.repairSession(token);

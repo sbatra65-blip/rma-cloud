@@ -1455,7 +1455,7 @@ console.log('Customer repair page');
   ok(r.status === 422 && r.data.fields?.upi, 'a fee needs a UPI ID', JSON.stringify(r.data));
   r = await owner('PUT', '/api/settings/repair', { on: true, notify: 'sanjay@demo.example', fee: 101, upi: 'not a upi' });
   ok(r.status === 422 && r.data.fields?.upi, 'bad UPI ID refused');
-  r = await owner('PUT', '/api/settings/repair', { on: true, notify: 'sanjay@demo.example, jagdish@demo.example', promo: 'Need spares? Visit our website.', fee: 100, upi: 'infinite.test@okbank', payee: 'Infinite Solutions' });
+  r = await owner('PUT', '/api/settings/repair', { on: true, notify: 'sanjay@demo.example, jagdish@demo.example', promo: 'Need spares? Visit our website.', fee: 100, upi: 'infinite.test@okbank', payee: 'Infinite Solutions', verify: true });
   ok(r.status === 200 && r.data.on === true && r.data.notify.length === 2 && r.data.fee === 100 && r.data.gst === 18, 'Admin opens the repair page with a ₹100 + 18% GST fee', JSON.stringify(r.data));
   r = await pub('GET', '/api/repair/info');
   ok(r.data.open === true && r.data.companyName && r.data.fee === 100 && r.data.gst === 18 && r.data.upi === 'infinite.test@okbank' && /adjustable/.test(r.data.feeNote || ''), 'main screen /repair now open, fee and UPI ID shown', JSON.stringify(r.data));
@@ -1490,8 +1490,8 @@ console.log('Customer repair page');
   r = await pub('POST', '/api/repair/code', { serial: 'CPIMP0001', email: 'other@gmail.com' });
   const c2 = r.data.devCode;
   r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: 'other@gmail.com', code: c2 });
-  ok(r.status === 200 && r.data.token && r.data.cover?.kind === 'covered' && r.data.prefill?.found && !r.data.prefill.match && !JSON.stringify(r.data).includes('Import Test'),
-    'someone else\'s email: printer found, company not shown', JSON.stringify(r.data));
+  ok(r.status === 200 && r.data.token && r.data.cover?.kind === 'covered' && r.data.prefill?.company === 'Import Test Co' && !r.data.prefill.phone && !r.data.prefill.contact,
+    'other email: printer found, company filled, contact phone kept private', JSON.stringify(r.data));
   const t2 = r.data.token;
   r = await pub('POST', '/api/repair/submit', { items: [{ group: 'g', serial: 'CPIMP0001' }] }, { headers: { 'X-Repair-Token': t2 } });
   ok(r.status === 422 && /name and mobile/.test(r.data.fields?.items || ''), 'name and mobile needed before sending');
@@ -1504,6 +1504,19 @@ console.log('Customer repair page');
   r = await pub('POST', '/api/repair/start', { serial: 'cpimp0001', email: 'raj@importtest.example', code: c3 });
   ok(r.status === 200 && r.data.prefill?.match && r.data.prefill.company === 'Import Test Co' && r.data.prefill.phone === '9811122233' && r.data.serial === 'CPIMP0001',
     'customer\'s own company domain: company details filled', JSON.stringify(r.data));
+  // Email code switched off (default): serial + email start the request straight away; company filled for anyone
+  r = await owner('GET', '/api/settings/repair');
+  r = await owner('PUT', '/api/settings/repair', { ...r.data, verify: false });
+  ok(r.status === 200 && r.data.verify === false, 'Admin switches the email code off', JSON.stringify(r.data).slice(0, 200));
+  r = await pub('GET', '/api/repair/info');
+  ok(r.data.verify === false, 'page says no code needed');
+  r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: 'walkin@gmail.com', website: 'spam' });
+  ok(r.status === 400, 'bot (hidden field) refused');
+  r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: 'walkin@gmail.com' });
+  ok(r.status === 200 && r.data.token && r.data.prefill?.match && r.data.prefill.company === 'Import Test Co' && !r.data.prefill.phone && !r.data.prefill.contact,
+    'no code: printer found, company filled, contact phone kept private', JSON.stringify(r.data));
+  r = await owner('GET', '/api/settings/repair');
+  await owner('PUT', '/api/settings/repair', { ...r.data, verify: true });
   // Upload: one ZIP (group z1, named with a serial) with the config page; loose photos (group p1) with the label
   r = await pub('POST', '/api/repair/photo', JPEG, { headers: { ...H, 'X-Group': 'z1', 'X-File-Name': 'rcfg.jpg', 'Content-Type': 'image/jpeg' } });
   ok(r.status === 200 && r.data.id, 'photo uploaded', JSON.stringify(r.data));
