@@ -1515,8 +1515,14 @@ console.log('Customer repair page');
   r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: 'walkin@gmail.com' });
   ok(r.status === 200 && r.data.token && r.data.prefill?.match && r.data.prefill.company === 'Import Test Co' && !r.data.prefill.phone && !r.data.prefill.contact,
     'no code: printer found, company filled, contact phone kept private', JSON.stringify(r.data));
+  r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: '' });
+  ok(r.status === 200 && r.data.token, 'no code: email optional', JSON.stringify(r.data).slice(0, 200));
+  r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: 'bad@' });
+  ok(r.status === 422 && r.data.fields?.email, 'a typed email must look right');
   r = await owner('GET', '/api/settings/repair');
   await owner('PUT', '/api/settings/repair', { ...r.data, verify: true });
+  r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: '' });
+  ok(r.status === 422 && r.data.fields?.email, 'with the code switched on, email is needed');
   // Upload: one ZIP (group z1, named with a serial) with the config page; loose photos (group p1) with the label
   r = await pub('POST', '/api/repair/photo', JPEG, { headers: { ...H, 'X-Group': 'z1', 'X-File-Name': 'rcfg.jpg', 'Content-Type': 'image/jpeg' } });
   ok(r.status === 200 && r.data.id, 'photo uploaded', JSON.stringify(r.data));

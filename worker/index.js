@@ -2003,7 +2003,7 @@ async function repairRoute(request, env, ctx, url, path, method, client) {
     const app = await appOrigin(env, url);
     ctx.waitUntil((async () => {
       const m = repairCustomerMail({ companyName: co.name, r, promo: r.promo, siteUrl: request.headers.get('Referer') ? new URL(request.headers.get('Referer')).host : '' });
-      await companyMail(env, co.id, { to: r.customer.email, ...m }, { companyName: co.name });
+      if (r.customer.email) await companyMail(env, co.id, { to: r.customer.email, ...m }, { companyName: co.name });
       for (const to of r.notify || []) await companyMail(env, co.id, { to, ...repairStaffMail({ to, r, appUrl: app }) }, { companyName: co.name });
     })().catch((e) => console.error('repair mails', e)));
     return json({ ref: r.ref, printers: r.printers.map((p) => ({ serial: p.serial, model: p.model, status: p.status })), email: r.customer.email, fee: r.fee });

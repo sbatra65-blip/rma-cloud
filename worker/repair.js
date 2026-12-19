@@ -152,7 +152,9 @@ export const repairMethods = {
     const e = String(email || '').trim().toLowerCase();
     const errors = {};
     const later = serial !== undefined; // new flow: details after the code
-    if (!EMAIL_RE.test(e)) errors.email = 'Enter a valid email address';
+    // Email optional when no code is asked for (serial-first flow); if typed, it must look right.
+    const emailOptional = later && !this.repairCfg().verify;
+    if (!(emailOptional && !e) && !EMAIL_RE.test(e)) errors.email = 'Enter a valid email address';
     const nm = String(name || '').trim().slice(0, 80); if (!nm && !later) errors.name = 'Enter your name';
     const ph = String(phone || '').replace(/[^\d+]/g, ''); if (ph.replace(/\D/g, '').length < 10 && !later) errors.phone = 'Enter your mobile number';
     const sn = String(serial || '').trim().toUpperCase().replace(/\s+/g, '').slice(0, 60);

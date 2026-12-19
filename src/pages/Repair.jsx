@@ -149,9 +149,9 @@ function Details({ q, verify, who, setWho, onStarted }) {
       <p className="muted small">Start with the serial number on the printer label (back or bottom). Sending more than one printer? Add the others in the next step.</p>
       <input type="text" name="website" value={who.website} onChange={set('website')} tabIndex={-1} autoComplete="off" className="hp" aria-hidden="true" />
       {F({ k: 'serial', label: 'Serial number', children: <input value={who.serial} onChange={(e) => { setWho({ ...who, serial: e.target.value.toUpperCase() }); setErrs({ ...errs, serial: '' }); }} autoCapitalize="characters" spellCheck={false} className="mono" placeholder="e.g. TEBT25301453" required /> })}
-      {F({ k: 'email', label: 'Your email', hint: verify ? '(we send a code to confirm it)' : '(for updates on this repair)', children: <input type="email" value={who.email} onChange={set('email')} autoComplete="email" required /> })}
+      {F({ k: 'email', label: 'Your email', hint: verify ? '(we send a code to confirm it)' : '(optional · for updates on this repair)', children: <input type="email" value={who.email} onChange={set('email')} autoComplete="email" required={verify} /> })}
       {msg && <p className="small warn-text" role="status">{msg}</p>}
-      <button className="btn rp-go" disabled={!!busy || !who.serial || !who.email}>{verify ? (busy ? 'Sending code…' : 'Send code') : (busy ? 'Checking…' : 'Continue')}</button>
+      <button className="btn rp-go" disabled={!!busy || !who.serial || (verify && !who.email)}>{verify ? (busy ? 'Sending code…' : 'Send code') : (busy ? 'Checking…' : 'Continue')}</button>
       <p className="muted small" style={{ marginTop: 10 }}><Icon name="lock" size={14} /> Your photos and details are used only for this repair. <a href="/privacy">Privacy</a></p>
     </form>
   );
@@ -356,7 +356,7 @@ function Done({ r, companyName, onMore }) {
   return (
     <>
       <h1><Icon name="check" size={22} /> Received · {r.ref}</h1>
-      <p>We emailed the list to <b>{r.email}</b>. {companyName}'s service team will check the photos and contact you within one working day.</p>
+      <p>{r.email ? <>We emailed the list to <b>{r.email}</b>. </> : <>Note the request number above. </>}{companyName}'s service team will check the photos and contact you within one working day.</p>
       <table className="data"><thead><tr><th>Serial number</th><th>Model</th><th>Status</th></tr></thead>
         <tbody>{r.printers.map((p) => <tr key={p.serial}><td className="mono">{p.serial}</td><td>{p.model || '—'}</td><td className="small">{p.status}</td></tr>)}</tbody></table>
       {r.fee && <p className="small">Processing fee ₹{Number(r.fee.total).toFixed(2)} (incl. GST){r.fee.utr ? ` · UTR ${r.fee.utr}` : ''}{r.fee.screenshot ? ' · screenshot received' : ''}. We'll confirm the payment.{r.fee.note ? ` ${r.fee.note}` : ''}</p>}
