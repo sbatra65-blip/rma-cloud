@@ -72,7 +72,7 @@ export const repairMethods = {
   repairCfg() {
     const g = (k, d = '') => this.one('SELECT value FROM meta WHERE key = ?', `repair:${k}`)?.value ?? d;
     return { on: g('on', '0') === '1', notify: g('notify', '').split(',').map((x) => x.trim()).filter(Boolean), promo: g('promo', ''),
-      fee: Number(g('fee', '0')) || 0, gst: g('gst', '18') === '' ? 18 : Number(g('gst', '18')), upi: g('upi', ''), payee: g('payee', ''), bank: g('bank', ''), verify: g('verify', '0') === '1', feeNote: g('fee_note', '₹100 is adjustable: we will give you ₹100 off your next purchase from us — a new printer, labels or ribbons.') };
+      fee: Number(g('fee', '0')) || 0, gst: g('gst', '18') === '' ? 18 : Number(g('gst', '18')), upi: g('upi', ''), payee: g('payee', ''), bank: g('bank', ''), verify: g('verify', '0') === '1', siteOnly: g('site_only', '0') === '1', siteUrl: g('site_url', ''), sites: g('sites', ''), feeNote: g('fee_note', '₹100 is adjustable: we will give you ₹100 off your next purchase from us — a new printer, labels or ribbons.') };
   },
   // Staff (Admin): settings on the Automations page.
   repairSettings() {
@@ -81,7 +81,12 @@ export const repairMethods = {
       ? this.one('SELECT COUNT(*) AS n, MAX(at) AS last FROM repair_requests') : { n: 0, last: null };
     return { ...c, bulkOn: this.bulkOn(), requests: n.n, lastRequest: n.last };
   },
-  repairSave(user, { on, notify, promo, fee, gst, upi, payee, bank, feeNote, verify } = {}) {
+  repairSave(user, { on, notify, promo, fee, gst, upi, payee, bank, feeNote, verify, siteOnly, siteUrl, sites } = {}) {
+    // "Customers must start from my website": the page sends direct visitors (bookmarks, forwarded links) to this address.
+    const su = String(siteUrl ?? '').trim();
+    if (su && !/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(\/[^\s<>"']*)?$/i.test(su)) throw new ValidationError({ siteUrl: 'Enter the full address, e.g. https://www.infinitesolutions.co.in/pages/rma' });
+    const hosts = [...new Set(String(sites ?? '').toLowerCase().split(/[\s,;]+/).map((h) => h.replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '')).filter((h) => /^[a-z0-9.-]+\.[a-z]{2,}$/.test(h)))].slice(0, 10);
+    if (siteOnly && !su) throw new ValidationError({ siteUrl: 'Enter your website RMA page first' });
     const gstPct = gst === '' || gst === null || gst === undefined ? 18 : Number(gst);
     if (!Number.isFinite(gstPct) || gstPct < 0 || gstPct > 28) throw new ValidationError({ gst: 'GST % between 0 and 28' });
     const amt = fee === '' || fee === null || fee === undefined ? 0 : Number(fee);
@@ -99,6 +104,9 @@ export const repairMethods = {
     set('on', on ? '1' : '0'); set('notify', list.join(',')); set('promo', String(promo || '').trim().slice(0, 200));
     set('fee', String(Math.round(amt))); set('gst', String(gstPct)); set('upi', vpa); set('payee', String(payee || '').trim().slice(0, 60));
     if (verify !== undefined) set('verify', verify ? '1' : '0');
+    if (siteOnly !== undefined) set('site_only', siteOnly ? '1' : '0');
+    if (siteUrl !== undefined) set('site_url', su);
+    if (sites !== undefined) set('sites', hosts.join(','));
     set('bank', String(bank || '').trim().slice(0, 300)); if (feeNote !== undefined) set('fee_note', String(feeNote || '').trim().slice(0, 300));
     this.audit(user, 'repair_page_settings', 'settings', null, { on: !!on, notify: list, fee: Math.round(amt), upi: vpa ? 'set' : '' });
     return this.repairSettings();
@@ -131,7 +139,9 @@ export const repairMethods = {
   repairInfo() {
     const c = this.repairCfg();
     const open = this.repairOpen();
-    return { open, verify: c.verify, ...(open && c.fee > 0 && c.upi ? { fee: c.fee, gst: c.gst, upi: c.upi, payee: c.payee, bank: c.bank, feeNote: c.feeNote } : {}) };
+    const own = c.siteUrl ? [String(c.siteUrl).replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '').toLowerCase()] : [];
+    return { open, verify: c.verify, ...(open && c.siteOnly && c.siteUrl ? { siteOnly: true, siteUrl: c.siteUrl, sites: [...new Set([...own, ...String(c.sites || '').split(',').filter(Boolean)])] } : {}),
+      ...(open && c.fee > 0 && c.upi ? { fee: c.fee, gst: c.gst, upi: c.upi, payee: c.payee, bank: c.bank, feeNote: c.feeNote } : {}) };
   },
   async repairCodeMake({ email, serial }) {
     if (!this.repairOpen()) throw err(403, 'This page is not available.');
@@ -253,16 +263,20 @@ export const repairMethods = {
     const sn = String(serial || '').trim();
     if (snNorm(sn).length < 5) return { kind: 'unknown', text: 'Serial number needed' };
     const { device } = this.cpFindSerial(null, { sn, loose: false });
+    // Company and cover period are shown with each serial (one customer may send printers that belong to different companies).
     if (device) {
-      return device.expired ? { kind: 'ended', text: `Care pack ended ${dmy(device.warranty_end)} · chargeable`, model: device.printer_model || null }
-        : { kind: 'covered', text: `Care pack till ${dmy(device.warranty_end)}`, model: device.printer_model || null };
+      const base = { model: device.printer_model || null, company: device.customer_name || null, type: device.care_pack_type || 'Care pack',
+        from: device.cover_from || null, to: device.warranty_end || null };
+      return device.expired ? { kind: 'ended', text: `Care pack ended ${dmy(device.warranty_end)} · chargeable`, ...base }
+        : { kind: 'covered', text: `Care pack till ${dmy(device.warranty_end)}`, ...base };
     }
     const has = this.one("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'sales_serials'");
     const sale = has ? this.one('SELECT * FROM sales_serials WHERE serial_norm = ?', snNorm(sn)) : null;
     if (sale) {
       const c = standardCover(this.wrCfg().rules, sale, { faulty_part: 'Other' });
-      return today() > c.end ? { kind: 'ended', text: `Bought from us · warranty ended ${dmy(c.end)} · chargeable`, model: null }
-        : { kind: 'warranty', text: `Bought from us · in warranty till ${dmy(c.end)}`, model: null };
+      const base = { model: null, company: sale.customer_name || null, type: 'Standard warranty', from: sale.invoice_date || null, to: c.end || null };
+      return today() > c.end ? { kind: 'ended', text: `Bought from us · warranty ended ${dmy(c.end)} · chargeable`, ...base }
+        : { kind: 'warranty', text: `Bought from us · in warranty till ${dmy(c.end)}`, ...base };
     }
     return { kind: 'notfound', text: 'Not found in our records · our team will check' };
     function today() { return istToday(); }

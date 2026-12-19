@@ -1559,6 +1559,14 @@ console.log('Customer repair page');
   r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: 'bad@' });
   ok(r.status === 422 && r.data.fields?.email, 'a typed email must look right');
   r = await owner('GET', '/api/settings/repair');
+  let r2 = await owner('PUT', '/api/settings/repair', { ...r.data, siteOnly: true, siteUrl: 'javascript:alert(1)' });
+  ok(r2.status === 422 && r2.data.fields?.siteUrl, 'website address must be https');
+  r2 = await owner('PUT', '/api/settings/repair', { ...r.data, siteOnly: true, siteUrl: 'https://www.infinitesolutions.co.in/pages/rma', sites: 'https://www.buytscprinters.com/x, bad host' });
+  ok(r2.status === 200 && r2.data.sites === 'buytscprinters.com', 'website-first saved', JSON.stringify(r2.data).slice(0, 300));
+  r2 = await pub('GET', '/api/repair/info');
+  ok(r2.data.siteOnly && r2.data.siteUrl.endsWith('/pages/rma') && r2.data.sites.includes('infinitesolutions.co.in') && r2.data.sites.includes('buytscprinters.com'), 'page told where to send direct visitors', JSON.stringify(r2.data));
+  await owner('PUT', '/api/settings/repair', { ...r.data, siteOnly: false });
+  r = await owner('GET', '/api/settings/repair');
   await owner('PUT', '/api/settings/repair', { ...r.data, verify: true });
   r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: '' });
   ok(r.status === 422 && r.data.fields?.email, 'with the code switched on, email is needed');
@@ -1575,8 +1583,8 @@ console.log('Customer repair page');
   ok(r.status === 200 && r.data.serial === 'RPZIP0001' && r.data.hasConfig && r.data.cover.kind === 'notfound' && !JSON.stringify(r.data).includes('Import Test'),
     'ZIP read: config page found, serial from the name, not found in records', JSON.stringify(r.data));
   r = await pub('POST', '/api/repair/read', { group: 'p1', nameSerial: '' }, { headers: H });
-  ok(r.status === 200 && r.data.serial === 'CPIMP0001' && r.data.readSerial === 'CPIMP0001' && !r.data.hasConfig && r.data.cover.kind === 'covered' && !JSON.stringify(r.data).includes('Import Test Co'),
-    'photo read: serial from the label, care pack found, buyer name never shown', JSON.stringify(r.data));
+  ok(r.status === 200 && r.data.serial === 'CPIMP0001' && r.data.readSerial === 'CPIMP0001' && !r.data.hasConfig && r.data.cover.kind === 'covered' && r.data.cover.company === 'Import Test Co' && r.data.cover.to === '2027-12-31',
+    'photo read: serial from the label, care pack found with company and cover dates', JSON.stringify(r.data));
   r = await pub('POST', '/api/repair/check', { serial: 'CPIMP0003' }, { headers: H });
   ok(r.data.kind === 'covered', 'edited serial re-checked', JSON.stringify(r.data));
   // Send

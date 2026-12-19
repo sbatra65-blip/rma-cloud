@@ -46,7 +46,11 @@ export default function Repair({ path }) {
   const [info, setInfo] = useState(null);
   useEffect(() => {
     document.title = help ? 'How to send printers for repair' : 'Send printers for repair';
-    get(`/api/repair/info${slug ? `?c=${slug}` : ''}`).then(setInfo).catch(() => setInfo({ open: false }));
+    get(`/api/repair/info${slug ? `?c=${slug}` : ''}`).then((i) => {
+      // "Customers must start from my website": a bookmark, typed address or forwarded link goes to the website RMA page first.
+      if (i.open && i.siteOnly && i.siteUrl && !help && !cameFromSite(i.sites)) { window.location.replace(i.siteUrl); return; }
+      setInfo(i);
+    }).catch(() => setInfo({ open: false }));
   }, [slug, help]);
   return (
     <div className="repairpage">
@@ -99,9 +103,37 @@ function Flow({ slug, companyName, pay, verify }) {
   );
 }
 
+const dmyR = (iso) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10).split('-').reverse().join('-') : '—');
+// One row per serial: company it was sold to, cover type, from and to dates, status.
+function SerialTable({ rows, onRemove, onRecheck }) {
+  if (!rows.length) return null;
+  return (
+    <div className="rp-tablewrap">
+      <table className="rp-table">
+        <thead><tr><th>Serial</th><th>Company</th><th>Cover from – to</th><th>Status</th>{(onRemove || onRecheck) && <th aria-label="Actions" />}</tr></thead>
+        <tbody>{rows.map((x) => {
+          const c = x.cover || {};
+          const st = c.kind === 'covered' || c.kind === 'warranty' ? ['ok', 'Covered'] : c.kind === 'ended' ? ['warn', 'Ended'] : c.kind === 'notfound' ? ['', 'Not found'] : ['', '—'];
+          return (
+            <tr key={x.serial}>
+              <td className="mono">{x.serial}</td>
+              <td>{c.company || '—'}</td>
+              <td>{c.from || c.to ? <span className="nowrap">{dmyR(c.from)} – {dmyR(c.to)}</span> : '—'}
+                <div className="tiny muted">{c.type || (c.kind === 'notfound' ? 'Not in our records' : '')}</div></td>
+              <td><span className={`pill ${st[0]}`}>{st[1]}</span></td>
+              {(onRemove || onRecheck) && <td className="nowrap">
+                {onRecheck && x.removable !== false && <button type="button" className="linkbtn" onClick={() => onRecheck(x.serial)} aria-label={`Recheck ${x.serial}`}><Icon name="refresh" size={14} /></button>}
+                {onRemove && x.removable !== false && <button type="button" className="linkbtn" onClick={() => onRemove(x.serial)}>Remove</button>}</td>}
+            </tr>);
+        })}</tbody>
+      </table>
+    </div>
+  );
+}
+
 // Several printers: check their serials (cover / warranty) before the photos; each becomes a printer card.
 const KIND2 = { covered: 'ok', warranty: 'ok', ended: 'warn', notfound: '', unknown: '' };
-function MoreSerials({ q, token, first, list, setList }) {
+function MoreSerials({ q, token, first, firstCover, list, setList }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   async function check(serials) {
@@ -125,12 +157,20 @@ function MoreSerials({ q, token, first, list, setList }) {
         <button type="button" className="btn ghost" disabled={busy || !parse().length} onClick={() => check(parse())}>{busy ? 'Checking…' : `Check ${parse().length || ''} serial${parse().length === 1 ? '' : 's'}`}</button>
         {list.length > 0 && <button type="button" className="linkbtn" disabled={busy} onClick={() => check(list.map((x) => x.serial))}><Icon name="refresh" size={14} /> Recheck all</button>}
       </div>
-      {list.length > 0 && <ul className="rp-morelist">
-        {list.map((x) => <li key={x.serial}><b className="mono">{x.serial}</b> <span className={`pill ${KIND2[x.cover?.kind] || ''}`}>{x.cover?.text}</span>
-          <button type="button" className="linkbtn" aria-label={`Remove ${x.serial}`} onClick={() => setList(list.filter((y) => y.serial !== x.serial))}>Remove</button></li>)}
-      </ul>}
+      <SerialTable rows={[{ serial: first, cover: firstCover, removable: false }, ...list]}
+        onRecheck={(sn) => check([sn])} onRemove={(sn) => setList(list.filter((y) => y.serial !== sn))} />
     </div>
   );
+}
+
+function cameFromSite(sites) {
+  try {
+    if (sessionStorage.getItem('rp-ok') === '1') return true;
+    const ref = document.referrer ? new URL(document.referrer).hostname.replace(/^www\./, '').toLowerCase() : '';
+    const ok = !!ref && (ref === window.location.hostname.replace(/^www\./, '') || (sites || []).some((h) => ref === h || ref.endsWith(`.${h}`)));
+    if (ok) sessionStorage.setItem('rp-ok', '1'); // reloads and the Help link keep working in this tab
+    return ok;
+  } catch { return true; }
 }
 
 function Details({ q, verify, who, setWho, onStarted }) {
@@ -209,7 +249,7 @@ function Details({ q, verify, who, setWho, onStarted }) {
       <p className="small">Serial <b className="mono">{who.serial}</b>{' '}
         {pill && <span className={`pill ${pill === 'covered' || pill === 'warranty' ? 'ok' : pill === 'ended' ? 'warn' : ''}`}>{found.cover.text}</span>}</p>
       {found?.match && <p className="small ok-text" role="status"><Icon name="check" size={14} /> We found this printer in our records and filled in your company. Change anything that is not right.</p>}
-      <MoreSerials q={q} token={who.token} first={who.serial} list={who.extra || []} setList={(extra) => setWho((w) => ({ ...w, extra }))} />
+      <MoreSerials q={q} token={who.token} first={who.serial} firstCover={found?.cover} list={who.extra || []} setList={(extra) => setWho((w) => ({ ...w, extra }))} />
       {F({ k: 'company', label: 'Company', hint: found?.match ? '' : '(optional · any spelling is fine)', children: <input value={who.company} onChange={set('company')} autoComplete="organization" /> })}
       {F({ k: 'name', label: 'Your name', children: <input value={who.name} onChange={set('name')} autoComplete="name" required /> })}
       {F({ k: 'phone', label: 'Mobile', children: <input type="tel" value={who.phone} onChange={set('phone')} autoComplete="tel" required /> })}
@@ -338,6 +378,8 @@ function Check({ q, token, pay, printers, setPrinters, onBack, onSent }) {
     <>
       <h1>Check the serial numbers</h1>
       <p className="muted small">We read these from your photos. Correct any that are wrong, then send.</p>
+      <SerialTable rows={printers.filter((p) => p.serial).map((p) => ({ serial: p.serial, cover: p.cover }))}
+        onRecheck={(sn) => { const i = printers.findIndex((p) => p.serial === sn); if (i >= 0) recheck(i, sn); }} />
       <div className="rp-checks">
         {printers.map((p, i) => {
           const r = p.read || {};

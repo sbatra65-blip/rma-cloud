@@ -134,7 +134,7 @@ export class Directory extends DurableObject {
     } catch { out = [...BASE_MODULES]; }
     // The home company (env REPAIR_HOME, e.g. the provider's own company) gets the customer repair page
     // unless the console has explicitly taken it away ("-repair").
-    if (this.repairHome && String(c?.code || '').toUpperCase() === this.repairHome && !out.includes('repair')
+    if (this.repairHome && String(c?.code || c?.company_code || '').toUpperCase() === this.repairHome && !out.includes('repair')
       && !String(c?.modules || '').includes('"-repair"')) out.push('repair');
     return out;
   }

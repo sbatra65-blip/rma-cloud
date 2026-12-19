@@ -119,12 +119,12 @@ export const carePackMethods = {
     return d && {
       device_id: d.id, batch_id: d.batch_id, serial_number: d.serial_number, invoice_number: d.invoice_number, customer_name: d.customer_name,
       customer_city: d.customer_city, oem_brand: d.oem_brand || d.b_brand, printer_model: d.original_model || d.b_model,
-      care_pack_type: d.care_pack_type || d.b_type, warranty_end: d.warranty_end, invoice_date: d.invoice_date,
+      care_pack_type: d.care_pack_type || d.b_type, warranty_end: d.warranty_end, invoice_date: d.invoice_date, cover_from: d.cover_from || d.invoice_date || null,
       oem_invoice_number: d.oem_invoice_number, oem_invoice_date: d.oem_invoice_date || null, overridden: !!d.overridden, expired: !!(d.warranty_end && d.warranty_end < today()),
     };
   },
   cpDeviceSelect() {
-    return `SELECT d.*, b.invoice_number, b.customer_name, b.customer_city, b.invoice_date, b.oem_invoice_number, b.oem_invoice_date,
+    return `SELECT d.*, b.invoice_number, b.customer_name, b.customer_city, b.invoice_date, b.oem_invoice_number, b.oem_invoice_date, b.cover_from,
       b.oem_brand AS b_brand, b.printer_model AS b_model, b.care_pack_type AS b_type FROM cp_devices d JOIN cp_batches b ON b.id = d.batch_id`;
   },
   // Exact match first; the loose "contains" fallback only helps people find a serial for an RMA.

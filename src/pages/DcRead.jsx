@@ -139,7 +139,7 @@ export function RepairPagePanel({ code }) {
   const link = `${origin}/repair/${String(code || '').toLowerCase()}`;
   async function save() {
     setBusy(true);
-    try { const x = await api('PUT', '/api/settings/repair', { on: c.on, notify, promo: c.promo, fee: c.fee, gst: c.gst, upi: c.upi, payee: c.payee, bank: c.bank, feeNote: c.feeNote, verify: !!c.verify }); setC({ ...x, allowed: true }); setNotify(x.notify.join(', ')); toast('Saved'); }
+    try { const x = await api('PUT', '/api/settings/repair', { on: c.on, notify, promo: c.promo, fee: c.fee, gst: c.gst, upi: c.upi, payee: c.payee, bank: c.bank, feeNote: c.feeNote, verify: !!c.verify, siteOnly: !!c.siteOnly, siteUrl: c.siteUrl || '', sites: c.sites || '' }); setC({ ...x, allowed: true }); setNotify(x.notify.join(', ')); toast('Saved'); }
     catch (e) { toast(e.fields ? Object.values(e.fields).join(' ') : e.message, true); } finally { setBusy(false); }
   }
   return (
@@ -164,6 +164,11 @@ export function RepairPagePanel({ code }) {
               <label className="field" style={{ width: 240 }}><span>Your UPI ID</span><input type="text" value={c.upi || ''} placeholder="name@bank" autoComplete="off" onChange={(e) => setC({ ...c, upi: e.target.value })} /></label>
               <label className="field" style={{ width: 240 }}><span>Name shown in the UPI app</span><input type="text" value={c.payee || ''} placeholder="Your company" onChange={(e) => setC({ ...c, payee: e.target.value })} /></label>
             </div>
+            <label className="check"><input type="checkbox" checked={!!c.siteOnly} onChange={(e) => setC({ ...c, siteOnly: e.target.checked })} /> Customers must start from my website <small className="muted">(bookmarks and forwarded links open your website RMA page first)</small></label>
+            <label className="field" style={{ maxWidth: 560 }}><span>Website RMA page</span>
+              <input type="url" value={c.siteUrl || ''} placeholder="https://www.infinitesolutions.co.in/pages/rma" onChange={(e) => setC({ ...c, siteUrl: e.target.value.trim() })} /></label>
+            <label className="field" style={{ maxWidth: 560 }}><span>Other websites allowed to send customers <small className="muted">(comma separated)</small></span>
+              <input type="text" value={c.sites || ''} placeholder="buytscprinters.com" onChange={(e) => setC({ ...c, sites: e.target.value })} /></label>
             <label className="check"><input type="checkbox" checked={!!c.verify} onChange={(e) => setC({ ...c, verify: e.target.checked })} /> Ask customers for an email code first <small className="muted">(stops fake requests; off = serial and email only)</small></label>
             <label className="field" style={{ maxWidth: 560 }}><span>Bank details for a transfer <small className="muted">(optional · shown with the fee)</small></span>
               <textarea rows={2} maxLength={300} value={c.bank || ''} placeholder="Account name, bank, account number, IFSC" onChange={(e) => setC({ ...c, bank: e.target.value })} /></label>

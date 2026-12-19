@@ -1182,3 +1182,9 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 .rp-more { margin: 10px 0 4px; padding: 10px 12px; border: 1px dashed var(--line, #cbd5e1); border-radius: 10px; }
 .rp-morelist { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
 .rp-morelist li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.9rem; }
+
+.rp-tablewrap { overflow-x: auto; margin: 10px 0; -webkit-overflow-scrolling: touch; }
+.rp-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; min-width: 420px; }
+.rp-table th, .rp-table td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line, #e2e8f0); vertical-align: middle; }
+.rp-table th { font-weight: 600; color: var(--muted, #64748b); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.02em; }
+.rp-table .nowrap { white-space: nowrap; }
