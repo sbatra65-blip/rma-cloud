@@ -134,9 +134,17 @@ function SerialTable({ rows, onRemove, onRecheck }) {
 function cameFromSite(sites) {
   try {
     if (sessionStorage.getItem('rp-ok') === '1') return true;
+    const u = new URL(window.location.href);
+    // A link from the website may carry ?src=web; drop it from the address so a bookmark is the plain page.
+    const tagged = u.searchParams.get('src') === 'web';
+    if (tagged) { u.searchParams.delete('src'); window.history.replaceState(null, '', u.pathname + (u.search || '') + u.hash); }
     const ref = document.referrer ? new URL(document.referrer).hostname.replace(/^www\./, '').toLowerCase() : '';
-    const ok = !!ref && (ref === window.location.hostname.replace(/^www\./, '') || (sites || []).some((h) => ref === h || ref.endsWith(`.${h}`)));
+    const fromSite = !!ref && (ref === window.location.hostname.replace(/^www\./, '') || (sites || []).some((h) => ref === h || ref.endsWith(`.${h}`)));
+    // Sent to the website once already in this tab (some sites and phones hide where a visitor came from): never loop.
+    const bounced = Date.now() - Number(sessionStorage.getItem('rp-bounce') || 0) < 30 * 60000;
+    const ok = tagged || fromSite || bounced;
     if (ok) sessionStorage.setItem('rp-ok', '1'); // reloads and the Help link keep working in this tab
+    else sessionStorage.setItem('rp-bounce', String(Date.now()));
     return ok;
   } catch { return true; }
 }
