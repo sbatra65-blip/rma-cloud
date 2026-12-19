@@ -88,3 +88,39 @@ export async function readConfigPhoto(env, bytes, mime, name = '') {
   });
   return parseConfigAnswer(r?.response ?? r?.result?.response ?? r);
 }
+
+// ---------- Serial number label (customer repair page) ----------
+const LABEL_PROMPT = `You read product labels on thermal label printers and handheld terminals.
+If the photo shows a label or sticker with a serial number (marked S/N, SN, Serial No., SER. NO. or similar, often next to a barcode), copy the serial number exactly as printed, and the model if it is printed.
+Answer with JSON only, no other text:
+{"is_label": true, "serial": "T6EV3422333130", "model": "T6304e"}
+- Use null for anything you cannot read with certainty. Never guess characters.
+If there is no serial number label in the photo, answer {"is_label": false}.`;
+
+export function parseLabelAnswer(answer) {
+  let obj = answer;
+  if (typeof answer === 'string') {
+    const m = answer.match(/\{[\s\S]*\}/);
+    if (!m) return null;
+    try { obj = JSON.parse(m[0]); } catch { return null; }
+  }
+  if (!obj || typeof obj !== 'object' || obj.is_label === false || obj.is_label === 'false') return null;
+  const serial = str(obj.serial, 40)?.toUpperCase().replace(/[^A-Z0-9-]/g, '') || null;
+  if (!serial || serial.length < 5) return null;
+  return { serial, model: str(obj.model, 40) };
+}
+
+// One photo → { serial, model } from a serial label, or null. Throws when the AI service is not available.
+export async function readLabelPhoto(env, bytes, mime, name = '') {
+  if (env.CONFIG_READ_MOCK) {
+    const answers = JSON.parse(env.CONFIG_READ_MOCK);
+    return parseLabelAnswer(answers[`label:${name}`] ?? answers['label:default'] ?? '{"is_label": false}');
+  }
+  if (!env.AI) throw Object.assign(new Error('Reading photos is not set up on this server (Workers AI binding missing).'), { status: 503 });
+  const r = await env.AI.run(CONFIG_MODEL, {
+    messages: [{ role: 'user', content: [{ type: 'text', text: LABEL_PROMPT }, { type: 'image_url', image_url: { url: `data:${mime || 'image/jpeg'};base64,${base64(bytes)}` } }] }],
+    max_tokens: 120,
+    temperature: 0,
+  });
+  return parseLabelAnswer(r?.response ?? r?.result?.response ?? r);
+}

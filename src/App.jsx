@@ -25,6 +25,7 @@ import CarePackDetail from './pages/CarePackDetail.jsx';
 import CarePackPo from './pages/CarePackPo.jsx';
 import DeviceHistory from './pages/DeviceHistory.jsx';
 import Track from './pages/Track.jsx';
+import Repair from './pages/Repair.jsx';
 import Billing from './pages/Billing.jsx';
 import Legal from './pages/Legal.jsx';
 import Guide from './pages/Guide.jsx';
@@ -37,6 +38,7 @@ export default function App() {
   const p = location.pathname;
   if (p.startsWith('/t/') || p === '/track') return <ToastProvider><Track path={p} /></ToastProvider>;
   if (p === '/privacy' || p === '/terms') return <Legal path={p} />;
+  if (p === '/repair' || p.startsWith('/repair/')) return <ToastProvider><Repair path={p} /></ToastProvider>;
   if (p === '/help') return <Guide />;
   return (
     <ToastProvider>

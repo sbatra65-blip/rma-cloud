@@ -1,7 +1,7 @@
 // API router. Static PWA files are served by Cloudflare's asset handler; only /api/* reaches here.
 import { digestGreeting } from './digest.js';
 import { assistInterpret, assistTranscribe } from './assistai.js';
-import { readConfigPhoto, serialMatches } from './configread.js';
+import { readConfigPhoto, readLabelPhoto, serialMatches } from './configread.js';
 import { Directory, ROLES, MODULES } from './directory.js';
 import { Company, splitEmails } from './company.js';
 import { Checker, ValidationError, checkPassword } from './validate.js';
@@ -303,6 +303,9 @@ async function handle(request, env, ctx) {
     // Same answer whether or not the RMA exists, so the form can't be used to find RMA numbers or emails.
     return json({ ok: true, message: 'If this RMA number is right and has an email address on file, we have emailed the status link to it. It can take a few minutes; check spam too.' });
   }
+
+  // ---------- Customer repair page (public, no login): photos / one ZIP per printer → draft RMAs ----------
+  if (path.startsWith('/api/repair/')) return await repairRoute(request, env, ctx, url, path, method, client);
 
   // ---------- Self sign-up: new company on the free trial ----------
   if (path === '/api/signup' && method === 'POST') {
@@ -976,6 +979,14 @@ async function handle(request, env, ctx) {
   }
   if (path === '/api/settings/dc-read' && method === 'GET') return respond(await ccall(env, user, 'dcReadSettings', {}));
   if (path === '/api/settings/dc-read' && method === 'PUT') return respond(await ccall(env, user, 'dcReadSave', await body(request)));
+  if (path === '/api/settings/repair' && method === 'GET') {
+    if (!(user.modules || []).includes('repair')) return json({ allowed: false });
+    return respond(await ccall(env, user, 'repairSettings', {}).then((r) => ({ ...r, allowed: true })));
+  }
+  if (path === '/api/settings/repair' && method === 'PUT') {
+    if (!(user.modules || []).includes('repair')) return err(403, 'The customer repair page is not part of your plan. Ask TrackMyRMA to add it.');
+    return respond(await ccall(env, user, 'repairSave', await body(request)));
+  }
   if (path === '/api/settings/digest' && method === 'GET') return respond(await ccall(env, user, 'digestSettings', {}));
   if (path === '/api/settings/digest' && method === 'PUT') return respond(await ccall(env, user, 'digestSave', await body(request)));
   if (path === '/api/settings/digest/test' && method === 'POST') {
@@ -1553,7 +1564,7 @@ async function handleConsole(request, env, ctx, url, path, method, client) {
     return respond({ ready: true, status: st });
   }
   if (path === '/api/console/look' && method === 'GET') return respond(await dcall(env, 'consoleLookGet', {}));
-  if (path === '/api/console/look' && method === 'POST') return respond(await dcall(env, 'consoleLookSave', { op, signin3d: (await body(request)).signin3d, ip: client.ip }));
+  if (path === '/api/console/look' && method === 'POST') { const lb = await body(request); return respond(await dcall(env, 'consoleLookSave', { op, signin3d: lb.signin3d, repairMain: lb.repairMain, ip: client.ip })); }
   if (path === '/api/console/payment' && method === 'GET') return respond(await dcall(env, 'consolePaymentGet', {}));
   if (path === '/api/console/payment' && method === 'POST') return respond(await dcall(env, 'consolePaymentSave', { op, payment: (await body(request)).payment, ip: client.ip }));
   m = path.match(/^\/api\/console\/companies\/([0-9a-f-]{36})\/(extend-trial|mark-paid)$/);
@@ -1755,6 +1766,17 @@ async function sendDigest(env, c, { force = false } = {}) {
   await ccall(env, sys, 'digestSent', { ok: !errors.length, error: errors.join('; ') || null }).catch(() => {});
   return { sent, errors };
 }
+// Photos uploaded on the repair page but never sent are removed after a day.
+async function runRepairPurge(env) {
+  const companies = await dcall(env, 'reminderRecipients', {});
+  for (const c of companies) {
+    const sys = { userId: null, name: 'System', role: 'System', companyId: c.companyId, companyName: c.name, ticketPrefix: c.ticketPrefix };
+    try {
+      const r = await ccall(env, sys, 'repairPurge', {});
+      if (env.FILES && r.r2?.length) await Promise.all(r.r2.map((id) => env.FILES.delete(`co/${c.companyId}/photo/${id}`)));
+    } catch (e) { console.error('repair purge', c.code, e); }
+  }
+}
 async function runDigest(env) {
   const companies = await dcall(env, 'reminderRecipients', {});
   for (const c of companies) {
@@ -1833,6 +1855,154 @@ async function runReminders(env, appUrl) {
   return report;
 }
 
+// ---------- Customer repair page ----------
+async function repairPC(env, coId, methodName, args) {
+  const r = await company(env, coId).publicCall(methodName, args);
+  if (r.error) {
+    if (r.error.fields) throw new ValidationError(r.error.fields);
+    throw Object.assign(new Error(r.error.message), { status: r.error.status || 500 });
+  }
+  return r.data;
+}
+function repairCustomerMail({ companyName, r, promo, siteUrl }) {
+  const first = String(r.customer.name || '').trim().split(/\s+/)[0] || '';
+  const rows = r.printers.map((p, i) => `<tr><td>${i + 1}</td><td style="font-family:monospace">${htmlEsc(p.serial)}</td><td>${htmlEsc(p.model || '')}</td><td>${htmlEsc(p.status)}</td></tr>`).join('');
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222"><p>Hi ${htmlEsc(first)},</p><p>Greetings!!</p>
+<p>We have received your repair request <b>${htmlEsc(r.ref)}</b> for ${r.printers.length} printer${r.printers.length === 1 ? '' : 's'}:</p>
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px"><tr style="background:#f3f2f8"><th>#</th><th align="left">Serial number</th><th align="left">Model</th><th align="left">Status</th></tr>${rows}</table>
+<p>Our service team will check the photos and contact you within one working day with the next steps. Please keep the printers and their parts ready; do not open the printers.</p>
+${r.customer.problem ? `<p>Problem you described: ${htmlEsc(r.customer.problem)}</p>` : ''}
+${r.fee ? `<p>Processing fee for printers not bought from us: ₹${r.fee.base} + GST ${r.fee.gst}% = ₹${r.fee.each.toFixed(2)} × ${r.fee.count} = <b>₹${r.fee.total.toFixed(2)}</b>${r.fee.utr ? `, UTR ${htmlEsc(r.fee.utr)}` : ''}${r.fee.screenshot ? ' (screenshot received)' : ''}. We will confirm the payment.${r.fee.note ? `<br>${htmlEsc(r.fee.note)}` : ''}</p>` : ''}
+<p>Regards,<br>${htmlEsc(companyName)} – Service</p>${promo ? `<p style="color:#555;font-size:13px">${htmlEsc(promo)}</p>` : ''}
+<p style="color:#888;font-size:12px">You received this because you sent printers for repair${siteUrl ? ` on ${htmlEsc(siteUrl)}` : ''}. Reply to this email if anything is wrong.</p></div>`;
+  return { subject: `Repair request ${r.ref} received – ${r.printers.length} printer${r.printers.length === 1 ? '' : 's'}`, html };
+}
+function repairStaffMail({ to, r, appUrl }) {
+  const rows = r.printers.map((p, i) => `<tr><td>${i + 1}</td><td style="font-family:monospace">${htmlEsc(p.serial)}</td><td>${htmlEsc(p.model || '')}</td><td>${htmlEsc(p.status)}</td></tr>`).join('');
+  const c = r.customer;
+  const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222"><p>${htmlEsc(digestGreeting(to))}</p><p>Greetings!!</p>
+<p>A customer sent ${r.printers.length} printer${r.printers.length === 1 ? '' : 's'} for repair on the repair page. Request <b>${htmlEsc(r.ref)}</b>.</p>
+<table style="font-size:13px"><tr><td style="color:#666;padding-right:12px">Name</td><td>${htmlEsc(c.name)}</td></tr><tr><td style="color:#666">Email</td><td>${htmlEsc(c.email)}</td></tr>
+<tr><td style="color:#666">Mobile</td><td>${htmlEsc(c.phone)}</td></tr><tr><td style="color:#666">Company (as typed)</td><td>${htmlEsc(c.company || '—')}</td></tr>
+<tr><td style="color:#666">Problem</td><td>${htmlEsc(c.problem || '—')}</td></tr></table>
+<p></p><table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px"><tr style="background:#f3f2f8"><th>#</th><th align="left">Serial number</th><th align="left">Model</th><th align="left">Status</th></tr>${rows}</table>
+${r.fee ? `<p><b>Processing fee ₹${r.fee.total.toFixed(2)}</b> (₹${r.fee.base} + GST ${r.fee.gst}% × ${r.fee.count} printer${r.fee.count === 1 ? '' : 's'} not found in our records): ${r.fee.utr ? `UTR <b>${htmlEsc(r.fee.utr)}</b>` : 'no UTR given'}${r.fee.screenshot ? ', screenshot on the draft' : ''}. Confirm it in the bank before accepting.</p>` : ''}
+<p>Each printer is a <b>draft RMA</b> waiting for review: <a href="${htmlEsc(appUrl)}/drafts">${htmlEsc(appUrl)}/drafts</a></p>
+<p>Regards,<br>TrackMyRMA</p></div>`;
+  return { subject: `New repair request ${r.ref} – ${r.printers.length} printer${r.printers.length === 1 ? '' : 's'} (${c.company || c.name})`, html };
+}
+
+async function repairRoute(request, env, ctx, url, path, method, client) {
+  const slug = String(url.searchParams.get('c') || '').trim().slice(0, 12);
+  const co = await dcall(env, 'repairResolve', { slug });
+  const closed = () => err(404, 'This page is not available. Please contact your service provider.');
+  if (path === '/api/repair/info' && method === 'GET') {
+    await dcall(env, 'trackLimit', { ip: `repair:${client.ip}`, max: 600 });
+    if (!co) return json({ open: false });
+    const i = await repairPC(env, co.id, 'repairInfo', {});
+    return json({ open: !!i.open, companyName: i.open ? co.name : null, slug: co.slug, fee: i.fee || 0, gst: i.gst ?? 18, upi: i.upi || '', payee: i.payee || co.name, bank: i.bank || '', feeNote: i.feeNote || '' }, 200, { 'Cache-Control': 'no-store' });
+  }
+  if (!co) return closed();
+  if (path === '/api/repair/code' && method === 'POST') {
+    await dcall(env, 'trackLimit', { ip: `repair-code:${client.ip}`, max: 12 });
+    const b = await body(request);
+    if (b.website) return json({ ok: true }); // bots fill the hidden field
+    const r = await repairPC(env, co.id, 'repairCodeMake', { email: b.email });
+    const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222"><p>Your code to send printers for repair to ${htmlEsc(co.name)}:</p>
+<p style="font-size:28px;letter-spacing:6px;font-weight:bold">${r.code}</p><p>It works for 15 minutes. If you did not ask for it, ignore this email.</p></div>`;
+    const sent = await companyMail(env, co.id, { to: r.email, subject: `${r.code} is your code – ${co.name} repair request`, html }, { companyName: co.name });
+    const dev = env.DEV_SHOW_RESET_LINK === '1' && url.hostname === 'localhost';
+    if (dev) return json({ ok: true, devCode: r.code });
+    if (!sent?.ok) return err(502, 'We could not send the code to this email. Check the address, or try again in a minute.');
+    return json({ ok: true });
+  }
+  if (path === '/api/repair/start' && method === 'POST') {
+    await dcall(env, 'trackLimit', { ip: `repair-start:${client.ip}`, max: 30 });
+    const b = await body(request);
+    return json(await repairPC(env, co.id, 'repairStart', { email: b.email, code: b.code, name: b.name, phone: b.phone, company: b.company, problem: b.problem }));
+  }
+  const token = String(request.headers.get('X-Repair-Token') || '').slice(0, 64);
+  if (path === '/api/repair/photo' && method === 'POST') {
+    await dcall(env, 'trackLimit', { ip: `repair-photo:${client.ip}`, max: 1200 });
+    const len = Number(request.headers.get('Content-Length') || 0);
+    if (len > MAX_PHOTO) throw new ValidationError({ file: 'Photo is larger than 10 MB' });
+    const bytes = await request.arrayBuffer();
+    if (!bytes.byteLength || bytes.byteLength > MAX_PHOTO) throw new ValidationError({ file: 'Photo is empty or larger than 10 MB' });
+    const mime = sniff(bytes);
+    if (!mime || !/^image\/(jpeg|png)$/.test(mime)) throw new ValidationError({ file: 'Only JPG or PNG photos' });
+    const name = decodeURIComponent(request.headers.get('X-File-Name') || 'photo.jpg').replace(/[^\w .()-]/g, '_').slice(0, 120);
+    const group = decodeURIComponent(request.headers.get('X-Group') || '').replace(/[^\w .()-]/g, '_').slice(0, 60);
+    const args = { token, group, name, mime, size: bytes.byteLength };
+    if (env.FILES) {
+      const id = uuid();
+      const key = `co/${co.id}/photo/${id}`;
+      await env.FILES.put(key, bytes, { httpMetadata: { contentType: mime } });
+      try { return json(await repairPC(env, co.id, 'repairFilePut', { ...args, r2Id: id })); } catch (e) { await env.FILES.delete(key); throw e; }
+    }
+    return json(await repairPC(env, co.id, 'repairFilePut', { ...args, bytes }));
+  }
+  // Read one printer's photos: the serial label and the configuration page (Workers AI), then its cover status.
+  if (path === '/api/repair/read' && method === 'POST') {
+    await dcall(env, 'trackLimit', { ip: `repair-read:${client.ip}`, max: 200 });
+    const b = await body(request);
+    const group = String(b.group || '').slice(0, 60);
+    const nameSerial = String(b.nameSerial || '').toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 40) || null;
+    const { files } = await repairPC(env, co.id, 'repairGroupFiles', { token, group });
+    const result = { nameSerial, readSerial: null, model: null, hasConfig: false, config: null, tried: 0 };
+    const bytesOf = async (f) => {
+      if (f.store === 'db') return f.bytes;
+      const obj = env.FILES ? await env.FILES.get(`co/${co.id}/photo/${f.id}`) : null;
+      return obj ? obj.arrayBuffer() : null;
+    };
+    let aiDown = false;
+    for (const f of files.slice(0, 10)) {
+      if (result.readSerial && result.hasConfig) break;
+      const bytes = await bytesOf(f);
+      if (!bytes) continue;
+      result.tried++;
+      try {
+        if (!result.hasConfig) {
+          const c = await readConfigPhoto(env, bytes, f.mime, f.name);
+          if (c) {
+            result.hasConfig = true;
+            result.config = { found: true, tried: result.tried, photoId: f.id, photoName: f.name, read: c, match: nameSerial ? serialMatches(c, nameSerial) : null };
+            if (c.serial && !result.readSerial) result.readSerial = c.serial;
+            if (c.model) result.model = c.model;
+            continue;
+          }
+        }
+        if (!result.readSerial) {
+          const l = await readLabelPhoto(env, bytes, f.mime, f.name);
+          if (l) { result.readSerial = l.serial; if (l.model && !result.model) result.model = l.model; }
+        }
+      } catch (e) { if (e.status === 503) { aiDown = true; break; } }
+    }
+    result.serial = nameSerial || result.readSerial || '';
+    result.photos = files.length;
+    result.aiDown = aiDown;
+    return json(await repairPC(env, co.id, 'repairGroupSave', { token, group, result }));
+  }
+  if (path === '/api/repair/check' && method === 'POST') {
+    await dcall(env, 'trackLimit', { ip: `repair-read:${client.ip}`, max: 200 });
+    const b = await body(request);
+    return json(await repairPC(env, co.id, 'repairCheck', { token, serial: b.serial }));
+  }
+  if (path === '/api/repair/submit' && method === 'POST') {
+    await dcall(env, 'trackLimit', { ip: `repair-start:${client.ip}`, max: 30 });
+    const b = await body(request);
+    const r = await repairPC(env, co.id, 'repairSubmit', { token, items: b.items, payment: b.payment || {} });
+    if (env.FILES && r.r2Dropped?.length) ctx.waitUntil(Promise.all(r.r2Dropped.map((id) => env.FILES.delete(`co/${co.id}/photo/${id}`))));
+    const app = await appOrigin(env, url);
+    ctx.waitUntil((async () => {
+      const m = repairCustomerMail({ companyName: co.name, r, promo: r.promo, siteUrl: request.headers.get('Referer') ? new URL(request.headers.get('Referer')).host : '' });
+      await companyMail(env, co.id, { to: r.customer.email, ...m }, { companyName: co.name });
+      for (const to of r.notify || []) await companyMail(env, co.id, { to, ...repairStaffMail({ to, r, appUrl: app }) }, { companyName: co.name });
+    })().catch((e) => console.error('repair mails', e)));
+    return json({ ref: r.ref, printers: r.printers.map((p) => ({ serial: p.serial, model: p.model, status: p.status })), email: r.customer.email, fee: r.fee });
+  }
+  return err(404, 'Not found');
+}
+
 export default {
   async fetch(request, env, ctx) {
     try {
@@ -1863,6 +2033,7 @@ export default {
       await runBackups(env, appUrl);
       if (new Date(Date.now() + 5.5 * 3600e3).getUTCDate() === 1) await runMonthlySummary(env);
       await runDigest(env);
+      await runRepairPurge(env);
     })());
   },
 };

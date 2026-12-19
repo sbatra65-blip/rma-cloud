@@ -16,8 +16,10 @@ const MODULE_INFO = {
   import: ['Import', 'Bring in old RMAs and customers from Excel / CSV'],
   reports: ['Reports', 'Filter RMAs and export to Excel'],
   conversions: ['Conversions', 'Printer upgrades (model, head resolution, RFID, parts) and the OEM email'],
+  repair: ['Customer repair page (paid add-on)', 'Customers upload photos / one ZIP per printer without a login; each printer becomes a draft RMA. Off unless ticked.'],
 };
 const ALL_MODULES = Object.keys(MODULE_INFO);
+const ADDONS = ['repair'];
 
 export default function Console() {
   return <ToastProvider><Shell /></ToastProvider>;
@@ -417,7 +419,7 @@ function Companies() {
 }
 
 const blankCompany = () => ({ name: '', code: '', ticketPrefix: '', gstin: '', contactName: '', contactEmail: '', contactPhone: '', address: '', notes: '',
-  maxUsers: '10', maxConcurrent: '5', validUntil: '', idleMinutes: '', emailDomains: '', modules: [...ALL_MODULES], plan: 'trial' });
+  maxUsers: '10', maxConcurrent: '5', validUntil: '', idleMinutes: '', emailDomains: '', modules: ALL_MODULES.filter((m) => !ADDONS.includes(m)), plan: 'trial' });
 
 function CompanyForm({ f, setF, errors, creating }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -940,6 +942,11 @@ function SigninLook() {
     try { await post('/api/console/look', { signin3d: on }); await reload(); toast(on ? '3D animation switched on' : '3D animation switched off'); }
     catch (x) { toast(x.message, true); } finally { setBusy(false); }
   }
+  async function setMain(id) {
+    setBusy(true);
+    try { await post('/api/console/look', { repairMain: id }); await reload(); toast(id ? 'Repair page set for the sign-in screen' : 'Repair card removed from the sign-in screen'); }
+    catch (x) { toast(x.message, true); } finally { setBusy(false); }
+  }
   return (
     <>
       <div className="page-head"><div><h1>Sign-in page</h1><p className="muted">What everyone sees before they log in.</p></div></div>
@@ -950,6 +957,15 @@ function SigninLook() {
             Show the 3D service story (printer breaks down, call the service centre, RMA, OEM, part back to the customer)</label>
           <p className="small muted">Takes effect the next time the sign-in page opens. Visitors can also pause it on the page, and phones set to reduce motion see one still picture.</p>
         </div>
+      </section>
+      <section className="panel">
+        <h2>Customer repair page on the sign-in screen</h2>
+        <p className="small muted">The "Send printers for repair" card on the sign-in page and <span className="mono">/repair</span> open this company's repair page. Only companies with the
+          repair add-on are listed; the company's Admin must also open the page (Automations). Other companies use their own link, /repair/&lt;code&gt;.</p>
+        <select value={data.repairMain || ''} disabled={busy} onChange={(e) => setMain(e.target.value)} aria-label="Company for the sign-in screen">
+          <option value="">None — no card on the sign-in page</option>
+          {(data.repairCompanies || []).map((c) => <option key={c.id} value={c.id}>{c.name} ({c.code}){c.active ? '' : ' · suspended'}</option>)}
+        </select>
       </section>
     </>
   );

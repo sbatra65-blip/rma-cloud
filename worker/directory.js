@@ -19,7 +19,10 @@ const INVITE_DAYS = 7;
 
 export const ROLES = ['Admin', 'Manager', 'Technician', 'Viewer'];
 // Optional parts of the app a service provider can switch on or off per company. RMA itself is always on.
-export const MODULES = ['carepack', 'zoho', 'batches', 'import', 'reports', 'conversions'];
+export const MODULES = ['carepack', 'zoho', 'batches', 'import', 'reports', 'conversions', 'repair'];
+// Paid add-ons: never switched on by default (not for new companies, trials or companies with no module list).
+export const ADDON_MODULES = ['repair'];
+const BASE_MODULES = MODULES.filter((m) => !ADDON_MODULES.includes(m));
 // Modules added after companies already exist: on for them unless switched off ("-name" in the stored list).
 export const NEW_MODULES = ['conversions'];
 const COMPANY_COLS = [
@@ -126,8 +129,8 @@ export class Directory extends DurableObject {
   modulesOf(c) {
     try {
       const m = JSON.parse(c?.modules || 'null');
-      return Array.isArray(m) ? MODULES.filter((x) => m.includes(x) || (NEW_MODULES.includes(x) && !m.includes(`-${x}`))) : [...MODULES];
-    } catch { return [...MODULES]; }
+      return Array.isArray(m) ? MODULES.filter((x) => m.includes(x) || (NEW_MODULES.includes(x) && !m.includes(`-${x}`))) : [...BASE_MODULES];
+    } catch { return [...BASE_MODULES]; }
   }
   idleFor(c) {
     const m = Number(c?.idle_minutes) || 0;
@@ -195,7 +198,7 @@ export class Directory extends DurableObject {
       'consoleNeedsSetup', 'consoleSetupStart', 'consoleEnrollFinish', 'consoleLogin', 'consoleVerify', 'consoleTouch', 'consoleLogout',
       'consoleMe', 'consoleChangePassword', 'consoleRecoveryCodes', 'consoleOperators', 'consoleInviteOperator', 'consoleInviteCheck',
       'consoleInviteStart', 'consoleUpdateOperator', 'consoleResetOperator', 'consoleLogView', 'consoleCompanies', 'consoleCompany',
-      'signup', 'securityGet', 'securitySet', 'billingInfo', 'billingCreate', 'billingApply', 'billingFailed', 'trackLimit', 'companyPublic', 'companiesByPrefix', 'operatorEmails', 'providerDigest', 'consoleRemindInfo', 'consoleCreateCompany', 'consoleUpdateCompany', 'consoleDeleteCheck', 'consoleDeleteFinish', 'consoleExportLog', 'consoleExtendTrial', 'consoleMarkPaid', 'consolePaymentGet', 'consolePaymentSave', 'consoleLookGet', 'consoleLookSave', 'importSignal', 'accessNotices', 'consoleSignOutAll', 'consoleAct',
+      'signup', 'securityGet', 'securitySet', 'billingInfo', 'billingCreate', 'billingApply', 'billingFailed', 'trackLimit', 'companyPublic', 'repairResolve', 'companiesByPrefix', 'operatorEmails', 'providerDigest', 'consoleRemindInfo', 'consoleCreateCompany', 'consoleUpdateCompany', 'consoleDeleteCheck', 'consoleDeleteFinish', 'consoleExportLog', 'consoleExtendTrial', 'consoleMarkPaid', 'consolePaymentGet', 'consolePaymentSave', 'consoleLookGet', 'consoleLookSave', 'importSignal', 'accessNotices', 'consoleSignOutAll', 'consoleAct',
       'offsiteCompanies', 'offsiteExport', 'offsiteStatusGet', 'offsiteStatusSave', 'offsitePurgeList', 'offsitePurgeDone',
     ];
     if (!allowed.includes(method)) return { error: { status: 400, message: 'Unknown action' } };
@@ -1130,7 +1133,7 @@ export class Directory extends DurableObject {
     };
   }
   cFields(d) {
-    const on = Array.isArray(d.modules) ? MODULES.filter((m) => d.modules.includes(m)) : [...MODULES];
+    const on = Array.isArray(d.modules) ? MODULES.filter((m) => d.modules.includes(m)) : [...BASE_MODULES];
     // Remember new modules switched off, so they are not switched back on by default.
     const mods = [...on, ...NEW_MODULES.filter((m) => !on.includes(m)).map((m) => `-${m}`)];
     return {
@@ -1170,7 +1173,7 @@ export class Directory extends DurableObject {
     const userId = uuid();
     const f = {
       contact_name: admin.name, contact_email: admin.email, contact_phone: data.phone || null, notes: 'Self sign-up from the website',
-      plan: 'trial', trial_started: todayIST(), valid_until: addDays(todayIST(), TRIAL.days), modules: JSON.stringify([...MODULES]),
+      plan: 'trial', trial_started: todayIST(), valid_until: addDays(todayIST(), TRIAL.days), modules: JSON.stringify([...BASE_MODULES]),
       max_users: TRIAL.users, max_concurrent: 0, idle_minutes: 0,
     };
     this.sql.exec(`INSERT INTO companies (id, code, name, ticket_prefix, active, created_at, updated_at, ${Object.keys(f).join(', ')})
@@ -1191,7 +1194,7 @@ export class Directory extends DurableObject {
     const f = this.cFields(data);
     if (data.plan === 'trial') {
       // Free trial: everything switched on, 3 logins, 30 days. No card needed.
-      Object.assign(f, { plan: 'trial', trial_started: todayIST(), valid_until: addDays(todayIST(), TRIAL.days), modules: JSON.stringify([...MODULES]),
+      Object.assign(f, { plan: 'trial', trial_started: todayIST(), valid_until: addDays(todayIST(), TRIAL.days), modules: JSON.stringify([...BASE_MODULES]),
         max_users: f.max_users && f.max_users < TRIAL.users ? f.max_users : TRIAL.users });
     } else {
       f.plan = 'paid';
@@ -1262,12 +1265,33 @@ export class Directory extends DurableObject {
   }
   // Sign-in page 3D story: on unless switched off in the console (stored as '0').
   signin3dOn() { return this.one("SELECT value FROM meta WHERE key = 'signin3d'")?.value !== '0'; }
-  consoleLookGet() { return { signin3d: this.signin3dOn() }; }
-  consoleLookSave({ op, signin3d, ip }) {
-    const on = !!signin3d;
-    this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('signin3d', ?)", on ? '1' : '0');
-    this.cLog(op, 'signin_animation', { detail: on ? 'turned on' : 'turned off', ip });
+  consoleLookGet() {
+    const withRepair = this.all('SELECT id, name, code, modules, active FROM companies ORDER BY name COLLATE NOCASE').filter((c) => this.modulesOf(c).includes('repair'))
+      .map((c) => ({ id: c.id, name: c.name, code: c.code, active: !!c.active }));
+    return { signin3d: this.signin3dOn(), repairMain: this.one("SELECT value FROM meta WHERE key = 'repair:main'")?.value || '', repairCompanies: withRepair };
+  }
+  consoleLookSave({ op, signin3d, repairMain, ip }) {
+    if (signin3d !== undefined) {
+      const on = !!signin3d;
+      this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('signin3d', ?)", on ? '1' : '0');
+      this.cLog(op, 'signin_animation', { detail: on ? 'turned on' : 'turned off', ip });
+    }
+    if (repairMain !== undefined) {
+      const c = repairMain ? this.one('SELECT id, name, code FROM companies WHERE id = ?', String(repairMain)) : null;
+      if (repairMain && !c) throw new AuthError(404, 'Company not found');
+      this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('repair:main', ?)", c ? c.id : '');
+      this.cLog(op, 'repair_main', { detail: c ? `main screen repair page: ${c.name} (${c.code})` : 'main screen repair page: none', ip });
+    }
     return this.consoleLookGet();
+  }
+  // Customer repair page: which company a link belongs to. No slug = the company set for the main screen.
+  // Only companies with the "repair" add-on switched on by the operator, and active.
+  repairResolve({ slug = '' } = {}) {
+    const s = String(slug || '').trim().toUpperCase();
+    const c = s ? this.one('SELECT * FROM companies WHERE upper(code) = ?', s)
+      : this.one('SELECT * FROM companies WHERE id = ?', this.one("SELECT value FROM meta WHERE key = 'repair:main'")?.value || '');
+    if (!c || !c.active || !this.modulesOf(c).includes('repair')) return null;
+    return { id: c.id, name: c.name, code: c.code, slug: s ? c.code.toLowerCase() : '' };
   }
   // Bank / UPI details shown to companies on the trial banner, read-only screen and locked login.
   consolePaymentGet() { return { payment: this.paymentInfo() || {}, trial: TRIAL }; }

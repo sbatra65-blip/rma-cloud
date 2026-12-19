@@ -126,3 +126,55 @@ export function DigestPanel() {
     </section>
   );
 }
+
+// Customer repair page: open / pause, who gets the copies, and the links to share. Only if TrackMyRMA added it to the plan.
+export function RepairPagePanel({ code }) {
+  const toast = useToast();
+  const [c, setC] = useState(null);
+  const [notify, setNotify] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { get('/api/settings/repair').then((x) => { setC(x); setNotify((x.notify || []).join(', ')); }).catch(() => setC({ allowed: false })); }, []);
+  if (!c) return null;
+  const origin = window.location.origin;
+  const link = `${origin}/repair/${String(code || '').toLowerCase()}`;
+  async function save() {
+    setBusy(true);
+    try { const x = await api('PUT', '/api/settings/repair', { on: c.on, notify, promo: c.promo, fee: c.fee, gst: c.gst, upi: c.upi, payee: c.payee, bank: c.bank, feeNote: c.feeNote }); setC({ ...x, allowed: true }); setNotify(x.notify.join(', ')); toast('Saved'); }
+    catch (e) { toast(e.fields ? Object.values(e.fields).join(' ') : e.message, true); } finally { setBusy(false); }
+  }
+  return (
+    <section className="panel">
+      <div className="spread"><h2>Customer repair page</h2>{c.allowed && <span className={`pill ${c.on ? 'ok' : ''}`}>{c.on ? 'Open' : 'Paused'}</span>}</div>
+      {!c.allowed ? <p className="muted small">Customers send photos or one ZIP per printer; each printer arrives here as a draft RMA, and they and you get an email.
+        This add-on is not part of your plan yet — ask TrackMyRMA to switch it on.</p> : (
+        <>
+          <p className="muted small">Customers send photos or one ZIP per printer (named with the serial) without a login. They confirm their email with a code; serials are read from
+            the photos and checked against your care packs and Zoho sales invoices (the page never shows who bought a printer). Each printer becomes a <a href="/drafts">draft RMA</a>.
+            The customer and the addresses below get an email listing the serials.</p>
+          {!c.bulkOn && <p className="err-text small">Switch on "Bulk RMA from photos" first — requests arrive as draft RMAs.</p>}
+          <label className="check"><input type="checkbox" checked={c.on} onChange={(e) => setC({ ...c, on: e.target.checked })} /> Page open for customers</label>
+          <label className="field" style={{ maxWidth: 560, marginTop: 8 }}><span>Send a copy of each request to (comma separated)</span>
+            <input type="text" value={notify} placeholder="you@company.com, service@company.com" onChange={(e) => setNotify(e.target.value)} /></label>
+          <label className="field" style={{ maxWidth: 560 }}><span>One line at the end of the customer's email <small className="muted">(optional)</small></span>
+            <input type="text" maxLength={200} value={c.promo || ''} placeholder="Need spares or a care pack? Visit our website." onChange={(e) => setC({ ...c, promo: e.target.value })} /></label>
+          <fieldset style={{ border: 0, padding: 0, margin: '6px 0 0' }}><legend className="small"><b>Processing fee for printers not bought from you</b> <span className="muted">(0 = no fee)</span></legend>
+            <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+              <label className="field" style={{ width: 120 }}><span>Fee per printer (₹)</span><input type="number" min="0" step="1" value={c.fee ?? 0} onChange={(e) => setC({ ...c, fee: e.target.value })} /></label>
+              <label className="field" style={{ width: 100 }}><span>+ GST %</span><input type="number" min="0" max="28" step="1" value={c.gst ?? 18} onChange={(e) => setC({ ...c, gst: e.target.value })} /></label>
+              <label className="field" style={{ width: 240 }}><span>Your UPI ID</span><input type="text" value={c.upi || ''} placeholder="name@bank" autoComplete="off" onChange={(e) => setC({ ...c, upi: e.target.value })} /></label>
+              <label className="field" style={{ width: 240 }}><span>Name shown in the UPI app</span><input type="text" value={c.payee || ''} placeholder="Your company" onChange={(e) => setC({ ...c, payee: e.target.value })} /></label>
+            </div>
+            <label className="field" style={{ maxWidth: 560 }}><span>Bank details for a transfer <small className="muted">(optional · shown with the fee)</small></span>
+              <textarea rows={2} maxLength={300} value={c.bank || ''} placeholder="Account name, bank, account number, IFSC" onChange={(e) => setC({ ...c, bank: e.target.value })} /></label>
+            <label className="field" style={{ maxWidth: 560 }}><span>Note under the fee <small className="muted">(optional)</small></span>
+              <input type="text" maxLength={300} value={c.feeNote || ''} placeholder="₹100 is adjusted against your next purchase from us." onChange={(e) => setC({ ...c, feeNote: e.target.value })} /></label>
+            <p className="muted small" style={{ margin: 0 }}>Only customers whose printer is not found in your records see it. They get a UPI QR with the amount (fee + GST) filled in, then give the UTR or a payment screenshot. The draft shows it so you can confirm the payment before accepting.</p>
+          </fieldset>
+          <div className="row" style={{ gap: 8, marginTop: 10 }}><button type="button" className="btn primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button></div>
+          <p className="small" style={{ marginTop: 10 }}>Link for your website: <a href={link} target="_blank" rel="noreferrer" className="mono">{link}</a> · Guide: <a href={`${link}/help`} target="_blank" rel="noreferrer">{link}/help</a></p>
+          <p className="muted small">{c.requests ? `${c.requests} request${c.requests === 1 ? '' : 's'} so far${c.lastRequest ? `, last ${fmtMs(c.lastRequest, true)}` : ''}.` : 'No requests yet.'}</p>
+        </>
+      )}
+    </section>
+  );
+}

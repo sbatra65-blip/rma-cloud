@@ -1,0 +1,369 @@
+// Customer repair page (public, no login):
+//   /repair            the service centre set for the main screen
+//   /repair/<code>     a particular service centre
+//   /repair/help       how to prepare photos and ZIP files (printable as a PDF)
+// Steps: your details (email code) → photos / one ZIP per printer → check the serials we read → sent.
+// Each printer becomes a draft RMA that the service team reviews; the customer and the team get an email.
+import { useEffect, useRef, useState } from 'react';
+import { api, get, post } from '../api.js';
+import { Icon } from '../ui.jsx';
+
+const IMG = /\.(jpe?g|png|webp|heic|heif)$/i;
+const MAX_ZIP_MB = 150;
+const MAX_PRINTERS = 50;
+const snFromName = (name) => String(name || '').split(/[\\/]/).pop().replace(/\.zip$/i, '').replace(/\s*\(\d+\)\s*$/, '').replace(/\s*-\s*copy$/i, '')
+  .toUpperCase().replace(/[^A-Z0-9-]/g, '');
+const looksLikeSerial = (s) => /^[A-Z0-9-]{6,30}$/.test(s) && /\d/.test(s) && /[A-Z]/.test(s);
+const KIND = { covered: 'ok', warranty: 'ok', ended: 'warn', notfound: 'warn', unknown: 'bad' };
+
+// Photos are shrunk to JPEG (≤ 2000 px) in the browser: faster upload, and location data in the photo is dropped.
+async function toJpeg(blob, name) {
+  const bmp = await createImageBitmap(blob).catch(() => null);
+  if (!bmp) throw new Error(`${name}: this photo can't be read. Use JPG or PNG (on iPhone: Settings → Camera → Formats → Most Compatible).`);
+  const scale = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.86));
+}
+async function zipPhotos(file) {
+  if (file.size > MAX_ZIP_MB * 1024 * 1024) throw new Error(`${file.name} is larger than ${MAX_ZIP_MB} MB`);
+  const { default: JSZip } = await import('jszip');
+  let zip;
+  try { zip = await JSZip.loadAsync(file); } catch { throw new Error(`${file.name} could not be opened. Make the ZIP again.`); }
+  const entries = Object.values(zip.files).filter((e) => !e.dir && !/(^|\/)__MACOSX\//.test(e.name) && !/(^|\/)\./.test(e.name) && IMG.test(e.name))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const out = [];
+  for (const e of entries.slice(0, 40)) out.push({ name: e.name.split('/').pop(), blob: new Blob([await e.async('arraybuffer')]) });
+  return out;
+}
+
+export default function Repair({ path }) {
+  const parts = path.split('/').filter(Boolean); // ['repair', code?]
+  const help = parts[1] === 'help' || parts[2] === 'help';
+  const slug = parts[1] && parts[1] !== 'help' ? parts[1].toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) : '';
+  const [info, setInfo] = useState(null);
+  useEffect(() => {
+    document.title = help ? 'How to send printers for repair' : 'Send printers for repair';
+    get(`/api/repair/info${slug ? `?c=${slug}` : ''}`).then(setInfo).catch(() => setInfo({ open: false }));
+  }, [slug, help]);
+  return (
+    <div className="repairpage">
+      <header className="rp-head">
+        <span className="rp-mark"><Icon name="printer" size={22} /></span>
+        <div><b>{help ? 'How to send printers for repair' : 'Send printers for repair'}</b>
+          {info?.companyName && <div className="muted small">{info.companyName} · service</div>}</div>
+      </header>
+      <main id="main">
+        {!info ? <p className="muted">Loading…</p>
+          : help ? <HelpGuide slug={slug} full />
+            : !info.open ? <section className="rp-card"><h1>This page isn't available</h1><p>Please contact your service provider to send printers for repair.</p></section>
+              : <Flow slug={slug} companyName={info.companyName} pay={info.fee > 0 && info.upi ? { fee: info.fee, gst: info.gst ?? 18, upi: info.upi, payee: info.payee, bank: info.bank, note: info.feeNote } : null} />}
+      </main>
+      <p className="rp-foot">Powered by <a href="https://www.trackmyrma.com">TrackMyRMA</a> · <a href="/privacy">Privacy</a></p>
+    </div>
+  );
+}
+
+function Steps({ at }) {
+  const s = ['Your details', 'Photos', 'Check serials', 'Done'];
+  return <ol className="rp-steps">{s.map((t, i) => <li key={t} className={i <= at ? 'on' : ''} aria-current={i === at ? 'step' : undefined}>{i + 1} {t}</li>)}</ol>;
+}
+
+function Flow({ slug, companyName, pay }) {
+  const q = slug ? `?c=${slug}` : '';
+  const [step, setStep] = useState(0);
+  const [token, setToken] = useState('');
+  const [who, setWho] = useState({ name: '', email: '', code: '', phone: '', company: '', problem: '', website: '' });
+  const [printers, setPrinters] = useState([]); // { key, label, nameSerial, files: [{name, blob}], read?, serial?, cover? }
+  const [done, setDone] = useState(null);
+  return (
+    <>
+      <Steps at={step} />
+      <div className="rp-grid">
+        <section className="rp-card">
+          {step === 0 && <Details q={q} who={who} setWho={setWho} onStarted={(t) => { setToken(t); setStep(1); }} />}
+          {step === 1 && <Photos q={q} token={token} printers={printers} setPrinters={setPrinters} onRead={() => setStep(2)} onRestart={() => { setToken(''); setStep(0); }} />}
+          {step === 2 && <Check q={q} token={token} pay={pay} printers={printers} setPrinters={setPrinters} onBack={() => setStep(1)} onSent={(r) => { setDone(r); setStep(3); }} />}
+          {step === 3 && done && <Done r={done} companyName={companyName} onMore={() => { setPrinters([]); setDone(null); setToken(''); setWho((w) => ({ ...w, code: '' })); setStep(0); }} />}
+        </section>
+        {step < 3 && <aside className="rp-help"><HelpGuide slug={slug} /></aside>}
+      </div>
+    </>
+  );
+}
+
+function Details({ q, who, setWho, onStarted }) {
+  const [errs, setErrs] = useState({});
+  const [busy, setBusy] = useState('');
+  const [sent, setSent] = useState(false);
+  const [msg, setMsg] = useState('');
+  const set = (k) => (e) => { setWho({ ...who, [k]: e.target.value }); setErrs({ ...errs, [k]: '' }); };
+  async function sendCode() {
+    setMsg(''); setBusy('code');
+    try { await post(`/api/repair/code${q}`, { email: who.email, website: who.website }); setSent(true); setMsg(`Code sent to ${who.email}. It can take a minute; check spam too.`); }
+    catch (e) { setErrs(e.fields || { email: e.message }); } finally { setBusy(''); }
+  }
+  async function start(e) {
+    e.preventDefault(); setBusy('start');
+    try { const r = await post(`/api/repair/start${q}`, who); onStarted(r.token); }
+    catch (x) { setErrs(x.fields || { code: x.message }); } finally { setBusy(''); }
+  }
+  const F = ({ k, label, hint, children }) => (
+    <label className="rp-field"><span>{label}{hint && <small> {hint}</small>}</span>{children}{errs[k] && <em className="err-text" role="alert">{errs[k]}</em>}</label>);
+  return (
+    <form onSubmit={start} noValidate>
+      <h1>Your details</h1>
+      <p className="muted small">We only need these to send you updates about this repair.</p>
+      <input type="text" name="website" value={who.website} onChange={set('website')} tabIndex={-1} autoComplete="off" className="hp" aria-hidden="true" />
+      {F({ k: 'name', label: 'Your name', children: <input value={who.name} onChange={set('name')} autoComplete="name" required /> })}
+      {F({ k: 'email', label: 'Email', children: (
+        <div className="row tight"><input type="email" value={who.email} onChange={set('email')} autoComplete="email" required style={{ flex: 1 }} />
+          <button type="button" className="btn ghost" disabled={!!busy || !who.email} onClick={sendCode}>{busy === 'code' ? 'Sending…' : sent ? 'Send again' : 'Send code'}</button></div>) })}
+      {msg && <p className="small ok-text" role="status">{msg}</p>}
+      {F({ k: 'code', label: '6-digit code from the email', children: <input inputMode="numeric" maxLength={6} value={who.code} onChange={set('code')} autoComplete="one-time-code" style={{ maxWidth: 160, letterSpacing: '0.3em' }} /> })}
+      {F({ k: 'phone', label: 'Mobile', children: <input type="tel" value={who.phone} onChange={set('phone')} autoComplete="tel" required /> })}
+      {F({ k: 'company', label: 'Company', hint: '(optional · any spelling is fine)', children: <input value={who.company} onChange={set('company')} autoComplete="organization" /> })}
+      {F({ k: 'problem', label: 'What is wrong?', hint: '(optional)', children: <textarea rows={2} value={who.problem} onChange={set('problem')} placeholder="White lines on labels, not printing, error light …" /> })}
+      <button className="btn rp-go" disabled={!!busy}>{busy === 'start' ? 'Checking…' : 'Continue'}</button>
+      <p className="muted small" style={{ marginTop: 10 }}><Icon name="lock" size={14} /> Your photos and details are used only for this repair. <a href="/privacy">Privacy</a></p>
+    </form>
+  );
+}
+
+function Photos({ q, token, printers, setPrinters, onRead, onRestart }) {
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState('');
+  const [active, setActive] = useState(0);
+  const fileRef = useRef(); const camRef = useRef();
+  async function add(list) {
+    setErr('');
+    const next = [...printers];
+    let cur = next.length ? Math.min(active, next.length - 1) : -1;
+    for (const f of list) {
+      try {
+        if (/\.zip$/i.test(f.name)) {
+          if (next.length >= MAX_PRINTERS) throw new Error(`At most ${MAX_PRINTERS} printers in one request`);
+          const photos = await zipPhotos(f);
+          if (!photos.length) throw new Error(`${f.name} has no photos (JPG or PNG) inside`);
+          const sn = snFromName(f.name);
+          next.push({ key: `z${Date.now()}${next.length}`, label: f.name, nameSerial: looksLikeSerial(sn) ? sn : '', files: photos });
+          cur = next.length - 1;
+        } else if (IMG.test(f.name) || /^image\//.test(f.type)) {
+          if (cur < 0) { next.push({ key: `p${Date.now()}`, label: 'Printer 1', nameSerial: '', files: [] }); cur = next.length - 1; }
+          if (next[cur].files.length >= 40) throw new Error('At most 40 photos for one printer');
+          next[cur] = { ...next[cur], files: [...next[cur].files, { name: f.name, blob: f }] };
+        } else throw new Error(`${f.name}: only photos (JPG, PNG) or ZIP files`);
+      } catch (e) { setErr(e.message); }
+    }
+    setPrinters(next); setActive(Math.max(cur, 0));
+  }
+  function addPrinter() { setPrinters([...printers, { key: `p${Date.now()}`, label: `Printer ${printers.length + 1}`, nameSerial: '', files: [] }]); setActive(printers.length); }
+  async function upload() {
+    const list = printers.filter((p) => p.files.length);
+    if (!list.length) { setErr('Add photos or a ZIP first'); return; }
+    setErr('');
+    const total = list.reduce((a, p) => a + p.files.length, 0);
+    let n = 0;
+    try {
+      const done = [];
+      for (const p of list) {
+        for (const f of p.files) {
+          n++; setBusy(`Uploading photo ${n} of ${total}…`);
+          const jpg = await toJpeg(f.blob, f.name);
+          await api('POST', `/api/repair/photo${q}`, jpg, { headers: { 'X-Repair-Token': token, 'X-Group': encodeURIComponent(p.key), 'X-File-Name': encodeURIComponent(f.name.replace(/\.\w+$/, '.jpg')), 'Content-Type': 'image/jpeg' } });
+        }
+      }
+      let i = 0;
+      for (const p of list) {
+        i++; setBusy(`Reading serial numbers ${i} of ${list.length}…`);
+        const r = await api('POST', `/api/repair/read${q}`, { group: p.key, nameSerial: p.nameSerial }, { headers: { 'X-Repair-Token': token } });
+        done.push({ ...p, read: r, serial: r.serial || '', cover: r.cover });
+      }
+      setPrinters(done); onRead();
+    } catch (e) {
+      if (e.status === 401 || e.status === 409) { setErr(e.message); onRestart(); } else setErr(e.message);
+    } finally { setBusy(''); }
+  }
+  return (
+    <>
+      <h1>Photos</h1>
+      <p className="muted small">For each printer: the <b>serial number label</b> and the <b>configuration page</b>, plus the head or damaged part if you can. Many printers? One ZIP per printer, named with its serial.</p>
+      <div className="rp-drop" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); add([...e.dataTransfer.files]); }}>
+        <Icon name="upload" size={26} /><div><b>Drop photos or ZIP files here</b></div>
+        <div className="row tight" style={{ justifyContent: 'center', marginTop: 8 }}>
+          <button type="button" className="btn ghost" onClick={() => fileRef.current.click()}>Choose files</button>
+          <button type="button" className="btn ghost" onClick={() => camRef.current.click()}><Icon name="camera" size={16} /> Take a photo</button>
+        </div>
+        <input ref={fileRef} type="file" multiple accept="image/*,.zip,application/zip" hidden onChange={(e) => { add([...e.target.files]); e.target.value = ''; }} />
+        <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { add([...e.target.files]); e.target.value = ''; }} />
+      </div>
+      {err && <p className="err-text small" role="alert">{err}</p>}
+      {printers.length > 0 && (
+        <div className="rp-printers">
+          {printers.map((p, i) => (
+            <div key={p.key} className={`rp-printer ${i === active ? 'on' : ''}`} onClick={() => setActive(i)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setActive(i); }}>
+              <div className="spread"><b>{p.nameSerial || p.label}</b>
+                <button type="button" className="iconbtn" aria-label={`Remove ${p.label}`} onClick={(e) => { e.stopPropagation(); setPrinters(printers.filter((x) => x.key !== p.key)); }}><Icon name="trash" size={16} /></button></div>
+              <div className="small muted">{p.files.length} photo{p.files.length === 1 ? '' : 's'}{/\.zip$/i.test(p.label) ? ' · from ZIP' : i === active ? ' · new photos go here' : ''}</div>
+            </div>))}
+          <button type="button" className="btn ghost small" onClick={addPrinter}><Icon name="plus" size={16} /> Another printer (photos)</button>
+        </div>
+      )}
+      <button type="button" className="btn rp-go" disabled={!!busy} onClick={upload}>{busy || 'Upload and read serial numbers'}</button>
+    </>
+  );
+}
+
+function Check({ q, token, pay, printers, setPrinters, onBack, onSent }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [utr, setUtr] = useState('');
+  const [shot, setShot] = useState(null);
+  const strangers = pay ? printers.filter((p) => p.cover?.kind === 'notfound').length : 0;
+  const each = pay ? Math.round(pay.fee * (100 + pay.gst)) / 100 : 0;
+  const feeTotal = Math.round(strangers * each * 100) / 100;
+  const upd = (i, v) => setPrinters(printers.map((p, j) => (j === i ? { ...p, ...v } : p)));
+  async function recheck(i, serial) {
+    try { const c = await api('POST', `/api/repair/check${q}`, { serial }, { headers: { 'X-Repair-Token': token } }); upd(i, { serial, cover: c }); } catch { /* keep old */ }
+  }
+  async function send() {
+    setErr('');
+    if (printers.some((p) => !p.serial || p.serial.replace(/[^A-Z0-9]/gi, '').length < 5)) { setErr('Type the serial number for every printer'); return; }
+    if (feeTotal && !utr.trim() && !shot) { setErr(`Pay ₹${feeTotal.toFixed(2)} and enter the UTR number, or add the payment screenshot`); return; }
+    setBusy(true);
+    try {
+      if (feeTotal && shot) {
+        const jpg = await toJpeg(shot, shot.name);
+        await api('POST', `/api/repair/photo${q}`, jpg, { headers: { 'X-Repair-Token': token, 'X-Group': '_payment', 'X-File-Name': 'payment.jpg', 'Content-Type': 'image/jpeg' } });
+      }
+      onSent(await api('POST', `/api/repair/submit${q}`, { items: printers.map((p) => ({ group: p.key, serial: p.serial })), payment: { utr } }, { headers: { 'X-Repair-Token': token } }));
+    }
+    catch (e) { setErr(e.fields ? Object.values(e.fields).join(' ') : e.message); } finally { setBusy(false); }
+  }
+  return (
+    <>
+      <h1>Check the serial numbers</h1>
+      <p className="muted small">We read these from your photos. Correct any that are wrong, then send.</p>
+      <div className="rp-checks">
+        {printers.map((p, i) => {
+          const r = p.read || {};
+          const differ = r.nameSerial && r.readSerial && r.nameSerial.replace(/-/g, '') !== r.readSerial.replace(/-/g, '');
+          return (
+            <div key={p.key} className="rp-check">
+              <div className="small muted">{p.label} · {r.photos ?? p.files.length} photo{(r.photos ?? p.files.length) === 1 ? '' : 's'}{r.model ? ` · ${r.model}` : ''}</div>
+              <label className="rp-field"><span>Serial number</span>
+                <input className="mono" value={p.serial} onChange={(e) => upd(i, { serial: e.target.value.toUpperCase() })} onBlur={(e) => recheck(i, e.target.value.trim())} placeholder="Type the serial from the label" /></label>
+              {differ && <p className="small warn-text">The ZIP is named <b>{r.nameSerial}</b> but the label reads <b>{r.readSerial}</b>.
+                <button type="button" className="linkbtn" onClick={() => recheck(i, r.readSerial)}>Use {r.readSerial}</button></p>}
+              {!r.readSerial && !r.nameSerial && <p className="small warn-text">We couldn't read the serial. Please type it from the label.</p>}
+              {!r.hasConfig && <p className="small warn-text">No configuration page found. Add a photo of it if you can, or send anyway.</p>}
+              {r.aiDown && <p className="small muted">Photo reading is busy right now. Type the serial; our team will check the photos.</p>}
+              {p.cover && <span className={`pill ${KIND[p.cover.kind] || ''}`}>{p.cover.text}</span>}
+            </div>);
+        })}
+      </div>
+      {feeTotal > 0 && <PayBox pay={pay} count={strangers} total={feeTotal} utr={utr} setUtr={setUtr} shot={shot} setShot={setShot} />}
+      {err && <p className="err-text small" role="alert">{err}</p>}
+      <div className="row" style={{ marginTop: 12 }}>
+        <button type="button" className="btn ghost" onClick={onBack} disabled={busy}>Add more photos</button>
+        <button type="button" className="btn rp-go" onClick={send} disabled={busy}>{busy ? 'Sending…' : `Send ${printers.length} printer${printers.length === 1 ? '' : 's'} for repair`}</button>
+      </div>
+    </>
+  );
+}
+
+// UPI payment for printers not bought from this service centre: QR with the amount filled in, then UTR or screenshot.
+function PayBox({ pay, count, total, utr, setUtr, shot, setShot }) {
+  const [qr, setQr] = useState('');
+  const upiUrl = `upi://pay?pa=${encodeURIComponent(pay.upi)}&pn=${encodeURIComponent(pay.payee || '')}&am=${total.toFixed(2)}&cu=INR&tn=${encodeURIComponent('RMA processing fee')}`;
+  const gstAmt = Math.round(pay.fee * pay.gst) / 100;
+  useEffect(() => { import('qrcode').then((m) => m.default.toDataURL(upiUrl, { margin: 1, width: 220 })).then(setQr).catch(() => setQr('')); }, [upiUrl]);
+  return (
+    <div className="rp-pay">
+      <div><b>Processing fee: ₹{total.toFixed(2)}</b>
+        <p className="small" style={{ margin: '2px 0 0' }}>₹{pay.fee} + GST {pay.gst}% (₹{gstAmt.toFixed(2)}) = ₹{(pay.fee + gstAmt).toFixed(2)} per printer × {count} printer{count === 1 ? '' : 's'} not found in our sales records</p>
+        <p className="small muted" style={{ margin: '4px 0 8px' }}>Scan with any UPI app (GPay, PhonePe, Paytm) — the amount is filled in.</p>
+        <div className="small">Or type our UPI ID in your app: <b className="mono">{pay.upi}</b>{pay.payee ? ` · ${pay.payee}` : ''}
+          <button type="button" className="linkbtn" onClick={() => navigator.clipboard?.writeText(pay.upi)}>Copy</button></div>
+        {pay.bank && <div className="small" style={{ marginTop: 6, whiteSpace: 'pre-line' }}><b>Bank transfer:</b> {pay.bank}</div>}
+        {pay.note && <p className="small ok-text" style={{ margin: '8px 0 0' }}>{pay.note}</p>}
+        <label className="rp-field"><span>UTR / reference number after paying</span><input value={utr} onChange={(e) => setUtr(e.target.value)} placeholder="12-digit UTR" inputMode="numeric" /></label>
+        <label className="rp-field"><span>or the payment screenshot</span><input type="file" accept="image/*" onChange={(e) => setShot(e.target.files[0] || null)} /></label>
+        {shot && <p className="small ok-text">Screenshot added: {shot.name}</p>}
+      </div>
+      {qr && <img src={qr} alt={`UPI QR code to pay ₹${total.toFixed(2)}`} width={180} height={180} />}
+    </div>
+  );
+}
+
+function Done({ r, companyName, onMore }) {
+  return (
+    <>
+      <h1><Icon name="check" size={22} /> Received · {r.ref}</h1>
+      <p>We emailed the list to <b>{r.email}</b>. {companyName}'s service team will check the photos and contact you within one working day.</p>
+      <table className="data"><thead><tr><th>Serial number</th><th>Model</th><th>Status</th></tr></thead>
+        <tbody>{r.printers.map((p) => <tr key={p.serial}><td className="mono">{p.serial}</td><td>{p.model || '—'}</td><td className="small">{p.status}</td></tr>)}</tbody></table>
+      {r.fee && <p className="small">Processing fee ₹{Number(r.fee.total).toFixed(2)} (incl. GST){r.fee.utr ? ` · UTR ${r.fee.utr}` : ''}{r.fee.screenshot ? ' · screenshot received' : ''}. We'll confirm the payment.{r.fee.note ? ` ${r.fee.note}` : ''}</p>}
+      <p className="muted small" style={{ marginTop: 10 }}>Please keep the printers ready, and don't open them.</p>
+      <button type="button" className="btn ghost" onClick={onMore}>Send more printers</button>
+    </>
+  );
+}
+
+// What to send — shown beside the form, and as a full printable page at /repair/help.
+export function HelpGuide({ slug = '', full = false }) {
+  const [tab, setTab] = useState('photos');
+  const zipName = 'T6EV3422333130';
+  const body = {
+    photos: (
+      <>
+        <b>For each printer, send at least:</b>
+        <ol><li>The <b>serial number label</b> (back or bottom of the printer), sharp and straight.</li>
+          <li>The <b>configuration page</b> (self-test print). It shows the head mileage.</li></ol>
+        <b>Add if you can:</b>
+        <ul><li>The <b>print head</b> or the <b>damaged part</b>.</li><li>A <b>print showing the fault</b> (white lines, faded print).</li></ul>
+        <b>Tips:</b> good light, no glare, one printer at a time. Phone photos are fine.
+        <details><summary>How to print the configuration page</summary>
+          <p className="small">TSC desktop printers: switch off, hold the FEED button, switch on, release when the light blinks — the printer prints its configuration.
+            TSC / Printronix industrial printers: Menu → Diagnostics (or Self Test) → Print Config. If unsure, call us.</p></details>
+      </>),
+    zip: (
+      <>
+        <b>Many printers? One ZIP per printer.</b>
+        <ul><li>Name the ZIP with the <b>printer serial number</b>, e.g. <code>{zipName}.zip</code></li>
+          <li>Inside: the serial label and the configuration page (must), head and damaged part photos (optional).</li></ul>
+        <pre className="rp-tree">{`${zipName}.zip
+ ├ serial-label.jpg
+ ├ config-page.jpg
+ ├ head.jpg          (optional)
+ └ damaged-part.jpg  (optional)`}</pre>
+        <b>Make a ZIP</b>
+        <ul><li><b>Windows:</b> put the photos in a folder named with the serial → right-click the folder → Send to → Compressed (zipped) folder.</li>
+          <li><b>Mac:</b> right-click the folder → Compress.</li>
+          <li><b>Phone:</b> no ZIP needed — use "Take a photo" or choose photos, one printer at a time.</li></ul>
+        Upload all the ZIPs together — up to 50 printers.
+      </>),
+    video: <p>A short video is coming soon. Until then, follow the Photos and ZIP tabs — or call us and we will help.</p>,
+  };
+  if (full) {
+    return (
+      <section className="rp-card rp-guide">
+        <h1>How to send printers for repair</h1>
+        <p>1. Open the repair page{slug ? '' : ' (Send printers for repair)'}, enter your name, email (we send a 6-digit code) and mobile.</p>
+        <h2>Photos</h2>{body.photos}<h2>ZIP files</h2>{body.zip}
+        <h2>After you send</h2><p>You get an email listing every printer. Our team checks the photos and contacts you within one working day.</p>
+        <div className="row no-print" style={{ marginTop: 14 }}><button type="button" className="btn ghost" onClick={() => window.print()}><Icon name="download" size={16} /> Save as PDF / print</button>
+          <a className="btn" href={`/repair${slug ? `/${slug}` : ''}`}>Send printers for repair</a></div>
+      </section>);
+  }
+  return (
+    <div>
+      <div className="rp-tabs" role="tablist">{[['photos', 'Photos'], ['zip', 'ZIP file'], ['video', 'Video']].map(([k, l]) =>
+        <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
+      <div className="rp-helpbody">{body[tab]}</div>
+      <a className="small" href={`/repair${slug ? `/${slug}` : ''}/help`} target="_blank" rel="noreferrer"><Icon name="download" size={14} /> Full guide (save as PDF)</a>
+    </div>
+  );
+}

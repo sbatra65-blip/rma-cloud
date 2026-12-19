@@ -110,8 +110,11 @@ export const draftMethods = {
     const since = Date.now() - REPEAT_DAYS * DAY;
     const repeat = part ? tickets.filter((t) => !isOpen(t) && t.created_at >= since && partNorm(t.faulty_part) && samePart(part, t.faulty_part)) : [];
     const drafts = this.all('SELECT id FROM rma_drafts WHERE printer_sn_norm = ? AND id != ?', norm, draftId).map((d) => d.id);
+    // Sold on one of our Zoho invoices (standard warranty register): who bought it, for staff only.
+    const hasSales = this.one("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'sales_serials'");
+    const s = hasSales ? this.one('SELECT customer_name, invoice_no, invoice_date, item_name FROM sales_serials WHERE serial_norm = ?', norm) : null;
     return {
-      sn, device,
+      sn, device, sale: s || null,
       cover: !device ? 'none' : device.expired ? 'expired' : 'covered',
       open: open.map(brief), likely: likely.map(brief), repeat: repeat.map(brief), drafts,
     };

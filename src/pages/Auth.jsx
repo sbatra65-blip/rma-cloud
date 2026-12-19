@@ -57,6 +57,7 @@ export default function Auth({ onSignedIn, reason }) {
       <Art show3d={show3d} />
       <div className="auth-card">
         {mode === 'login' && <Login onSignedIn={onSignedIn} reason={reason} notice={notice} toForgot={() => setMode('forgot')} needsSetup={needsSetup} toSetup={() => setMode('setup')} toSignup={() => setMode('signup')} />}
+        {mode === 'login' && <RepairCard />}
         {mode === 'signup' && <Signup toLogin={() => setMode('login')} />}
         {mode === 'setup' && <Setup onSignedIn={onSignedIn} toLogin={() => setMode('login')} />}
         {mode === 'invite' && <Invite token={token} onSignedIn={onSignedIn} toLogin={() => setMode('login')} />}
@@ -607,5 +608,19 @@ function Reset({ token, onDone, toForgot }) {
         {useRecovery ? 'Use authenticator code instead' : 'Lost your phone? Use a recovery code'}
       </button>
     </form>
+  );
+}
+
+// Customers of the service centre set for the main screen: send printers for repair without a login.
+function RepairCard() {
+  const [info, setInfo] = useState(null);
+  useEffect(() => { get('/api/repair/info').then(setInfo).catch(() => {}); }, []);
+  if (!info?.open) return null;
+  return (
+    <a className="repair-cta" href="/repair">
+      <span className="rc-icon" aria-hidden="true"><Icon name="printer" size={22} /></span>
+      <span><b>Printer needs repair?</b><small>Customers of {info.companyName}: send photos of faulty printers. No login needed.</small></span>
+      <span className="rc-go">Send printers for repair</span>
+    </a>
   );
 }

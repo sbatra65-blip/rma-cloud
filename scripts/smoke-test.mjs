@@ -1424,6 +1424,109 @@ console.log('Care pack import');
   ok(r.status === 403 || r.status === 401, 'care pack import is for Admins and Managers');
 }
 
+// ---- Customer repair page (public) ----
+console.log('Customer repair page');
+{
+  const pub = client('Customer phone');
+  r = await pub('GET', '/api/repair/info');
+  ok(r.status === 200 && r.data.open === false, 'repair page closed by default (no add-on, nothing on the main screen)', JSON.stringify(r.data));
+  r = await pub('POST', '/api/repair/code', { email: 'buyer@cust.example' });
+  ok(r.status === 404, 'closed page refuses codes');
+  r = await owner('GET', '/api/settings/repair');
+  ok(r.status === 200 && r.data.allowed === false, 'not in the plan: Admin sees it is an add-on');
+  r = await owner('PUT', '/api/settings/repair', { on: true, notify: 'a@b.example' });
+  ok(r.status === 403, 'cannot open the page without the add-on');
+  // Operator adds the add-on and sets the main screen company
+  const cos = (await opc('GET', '/api/console/companies')).data.companies;
+  const inf = cos.find((c) => c.code === 'INF');
+  r = await opc('POST', `/api/console/companies/${inf.id}`, { name: inf.name, ticketPrefix: inf.ticketPrefix, maxUsers: inf.maxUsers, maxConcurrent: inf.maxConcurrent,
+    validUntil: inf.validUntil || null, idleMinutes: inf.idleMinutes, emailDomains: inf.emailDomains, contactEmail: inf.contactEmail, modules: [...inf.modules, 'repair'] });
+  ok(r.status === 200 && r.data.company?.modules?.includes('repair') !== false, 'operator adds the repair add-on', JSON.stringify(r.data).slice(0, 200));
+  r = await opc('POST', '/api/console/look', { repairMain: inf.id });
+  ok(r.status === 200 && r.data.repairMain === inf.id, 'operator puts INF on the main screen', JSON.stringify(r.data));
+  r = await pub('GET', '/api/repair/info');
+  ok(r.data.open === false, 'still closed until the company opens it');
+  // The owner's session must pick up the new module: sign in again is not needed for the check below (server reads modules per session)
+  r = await owner('GET', '/api/settings/repair');
+  const allowedNow = r.data.allowed;
+  r = await owner('PUT', '/api/settings/repair', { on: true, notify: '' });
+  ok(!allowedNow || r.status === 422, 'opening needs an address for the copies', JSON.stringify(r.data));
+  r = await owner('PUT', '/api/settings/repair', { on: true, notify: 'sanjay@demo.example', fee: 101, upi: '' });
+  ok(r.status === 422 && r.data.fields?.upi, 'a fee needs a UPI ID', JSON.stringify(r.data));
+  r = await owner('PUT', '/api/settings/repair', { on: true, notify: 'sanjay@demo.example', fee: 101, upi: 'not a upi' });
+  ok(r.status === 422 && r.data.fields?.upi, 'bad UPI ID refused');
+  r = await owner('PUT', '/api/settings/repair', { on: true, notify: 'sanjay@demo.example, jagdish@demo.example', promo: 'Need spares? Visit our website.', fee: 100, upi: 'infinite.test@okbank', payee: 'Infinite Solutions' });
+  ok(r.status === 200 && r.data.on === true && r.data.notify.length === 2 && r.data.fee === 100 && r.data.gst === 18, 'Admin opens the repair page with a ₹100 + 18% GST fee', JSON.stringify(r.data));
+  r = await pub('GET', '/api/repair/info');
+  ok(r.data.open === true && r.data.companyName && r.data.fee === 100 && r.data.gst === 18 && r.data.upi === 'infinite.test@okbank' && /adjustable/.test(r.data.feeNote || ''), 'main screen /repair now open, fee and UPI ID shown', JSON.stringify(r.data));
+  r = await pub('GET', '/api/repair/info?c=inf');
+  ok(r.data.open === true, '/repair/inf open too');
+  r = await pub('GET', '/api/repair/info?c=scp');
+  ok(r.data.open === false, 'a company without the add-on stays closed');
+  // Email code
+  r = await pub('POST', '/api/repair/code', { email: 'not-an-email' });
+  ok(r.status === 422, 'bad email refused');
+  r = await pub('POST', '/api/repair/code', { email: 'Buyer@Cust.example' });
+  ok(r.status === 200 && /^\d{6}$/.test(r.data.devCode || ''), 'code sent', JSON.stringify(r.data));
+  const code = r.data.devCode;
+  r = await pub('POST', '/api/repair/code', { email: 'buyer@cust.example' });
+  ok(r.status === 429, 'second code within a minute refused');
+  r = await pub('POST', '/api/repair/start', { email: 'buyer@cust.example', code: '000000', name: 'Rakesh', phone: '9876543210' });
+  ok(r.status === 422 && r.data.fields?.code, 'wrong code refused');
+  r = await pub('POST', '/api/repair/start', { email: 'buyer@cust.example', code, name: 'Rakesh', phone: '98' });
+  ok(r.status === 422 && r.data.fields?.phone, 'mobile needed');
+  r = await pub('POST', '/api/repair/start', { email: 'buyer@cust.example', code, name: 'Rakesh Kumar', phone: '+91 98765 43210', company: 'holo', problem: 'White lines on labels' });
+  ok(r.status === 200 && r.data.token, 'email confirmed, session started', JSON.stringify(r.data));
+  const tok = r.data.token;
+  const H = { 'X-Repair-Token': tok };
+  r = await pub('POST', '/api/repair/start', { email: 'buyer@cust.example', code, name: 'Rakesh', phone: '9876543210' });
+  ok(r.status === 422, 'a code works once');
+  // Upload: one ZIP (group z1, named with a serial) with the config page; loose photos (group p1) with the label
+  r = await pub('POST', '/api/repair/photo', JPEG, { headers: { ...H, 'X-Group': 'z1', 'X-File-Name': 'rcfg.jpg', 'Content-Type': 'image/jpeg' } });
+  ok(r.status === 200 && r.data.id, 'photo uploaded', JSON.stringify(r.data));
+  await pub('POST', '/api/repair/photo', JPEG, { headers: { ...H, 'X-Group': 'z1', 'X-File-Name': 'head.jpg', 'Content-Type': 'image/jpeg' } });
+  await pub('POST', '/api/repair/photo', JPEG, { headers: { ...H, 'X-Group': 'p1', 'X-File-Name': 'label.jpg', 'Content-Type': 'image/jpeg' } });
+  r = await pub('POST', '/api/repair/photo', new TextEncoder().encode('not a photo'), { headers: { ...H, 'X-Group': 'p1', 'X-File-Name': 'x.jpg', 'Content-Type': 'image/jpeg' } });
+  ok(r.status === 422, 'non-photo refused');
+  r = await pub('POST', '/api/repair/photo', JPEG, { headers: { 'X-Repair-Token': 'bad', 'X-Group': 'p1', 'X-File-Name': 'a.jpg', 'Content-Type': 'image/jpeg' } });
+  ok(r.status === 401, 'upload needs the session');
+  r = await pub('POST', '/api/repair/read', { group: 'z1', nameSerial: 'RPZIP0001' }, { headers: H });
+  ok(r.status === 200 && r.data.serial === 'RPZIP0001' && r.data.hasConfig && r.data.cover.kind === 'notfound' && !JSON.stringify(r.data).includes('Import Test'),
+    'ZIP read: config page found, serial from the name, not found in records', JSON.stringify(r.data));
+  r = await pub('POST', '/api/repair/read', { group: 'p1', nameSerial: '' }, { headers: H });
+  ok(r.status === 200 && r.data.serial === 'CPIMP0001' && r.data.readSerial === 'CPIMP0001' && !r.data.hasConfig && r.data.cover.kind === 'covered' && !JSON.stringify(r.data).includes('Import Test Co'),
+    'photo read: serial from the label, care pack found, buyer name never shown', JSON.stringify(r.data));
+  r = await pub('POST', '/api/repair/check', { serial: 'CPIMP0003' }, { headers: H });
+  ok(r.data.kind === 'covered', 'edited serial re-checked', JSON.stringify(r.data));
+  // Send
+  const before = (await owner('GET', '/api/drafts')).data.drafts.length;
+  r = await pub('POST', '/api/repair/submit', { items: [{ group: 'z1', serial: 'RPZIP0001' }, { group: 'p1', serial: 'CPIMP0001' }] }, { headers: H });
+  ok(r.status === 422 && /₹118/.test(r.data.fields?.payment || ''), 'printer not bought from us: fee must be paid first', JSON.stringify(r.data));
+  r = await pub('POST', '/api/repair/submit', { items: [{ group: 'z1', serial: 'RPZIP0001' }, { group: 'p1', serial: 'CPIMP0001' }], payment: { utr: '4123 4567 8901' } }, { headers: H });
+  ok(r.status === 200 && r.data.fee?.total === 118 && r.data.fee.utr === '412345678901' && /^REQ-\d{4}-0001$/.test(r.data.ref) && r.data.printers.length === 2 && r.data.email === 'buyer@cust.example', 'request sent: reference and list', JSON.stringify(r.data));
+  const ref = r.data.ref;
+  r = await owner('GET', '/api/drafts');
+  const ds = r.data.drafts.filter((d) => d.rq_ref === ref);
+  ok(ds.length === 2 && r.data.drafts.length === before + 2, 'two draft RMAs made', JSON.stringify(ds.map((d) => [d.printer_sn, d.faulty_part, d.rq_flags])));
+  const dz = ds.find((d) => d.printer_sn === 'RPZIP0001'); const dp = ds.find((d) => d.printer_sn === 'CPIMP0001');
+  ok(dz.rq_fee === '118' && dz.rq_utr === '412345678901' && /confirm payment/.test(dz.rq_flags) && !dp.rq_fee, 'fee and UTR on the non-customer draft only', JSON.stringify([dz.rq_fee, dz.rq_utr, dp.rq_fee]));
+  ok(dz.photos.length === 2 && dz.config?.read?.non_reset_m === 4200 && dz.faulty_part === 'Print head' && /not found/i.test(dz.rq_flags || ''), 'ZIP draft: photos, config values, part from the words, flagged not found', JSON.stringify(dz).slice(0, 500));
+  ok(dp.photos.length === 1 && /No configuration page/.test(dp.rq_flags || '') && dp.rq_phone && dp.rq_company === 'holo', 'photo draft: customer details kept, missing config page flagged', JSON.stringify(dp).slice(0, 400));
+  r = await pub('POST', '/api/repair/submit', { items: [{ group: 'p1', serial: 'CPIMP0001' }] }, { headers: H });
+  ok(r.status === 409, 'a request is sent once');
+  // Admin pauses: page closes at once
+  r = await owner('PUT', '/api/settings/repair', { on: false, notify: 'sanjay@demo.example, jagdish@demo.example' });
+  r = await pub('GET', '/api/repair/info');
+  ok(r.data.open === false, 'paused: page closed');
+  // Operator removes the add-on: closed even if the company had it open
+  await owner('PUT', '/api/settings/repair', { on: true, notify: 'sanjay@demo.example' });
+  r = await opc('POST', `/api/console/companies/${inf.id}`, { name: inf.name, ticketPrefix: inf.ticketPrefix, maxUsers: inf.maxUsers, maxConcurrent: inf.maxConcurrent,
+    validUntil: inf.validUntil || null, idleMinutes: inf.idleMinutes, emailDomains: inf.emailDomains, contactEmail: inf.contactEmail, modules: inf.modules });
+  r = await pub('GET', '/api/repair/info');
+  ok(r.data.open === false, 'add-on removed in the console: page closed');
+  await opc('POST', '/api/console/look', { repairMain: '' });
+}
+
 // ---- Reports and charts ----
 console.log('Reports and charts');
 {

@@ -361,6 +361,9 @@ export function Drafts({ onChange }) {
                   <b className="mono">{d.printer_sn}</b>
                   <div className="small">{d.faulty_part}{d.check?.device ? ` · ${[d.check.device.printer_model, d.check.device.customer_name].filter(Boolean).join(' · ')}` : ''}</div>
                   <div className="small muted">{d.source_name || 'photo zip'} · {d.created_by} · {ago(d.created_at)}</div>
+                  {d.rq_ref && <div className="small"><span className="pill">Customer</span> {d.rq_name} · {d.rq_phone}{d.check?.sale ? ` · Zoho: ${d.check.sale.customer_name}` : d.rq_company ? ` · typed: ${d.rq_company}` : ''}</div>}
+                  {d.rq_fee && <div className="small"><span className="pill warn">Fee ₹{d.rq_fee}</span> {d.rq_utr ? `UTR ${d.rq_utr}` : 'see screenshot'}</div>}
+                  {d.rq_flags && <div className="small err-text">{d.rq_flags}</div>}
                   <ConfigNote c={d.config} sn={d.printer_sn} />
                 </div>
                 <div className="bl-check"><CoverPill c={d.check} /><DupNotes c={d.check} /></div>

@@ -104,8 +104,10 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
       get(`/api/drafts/${draftId}`).then((r) => {
         const d = r.draft;
         const dev = d.check?.device;
+        const sale = d.check?.sale;
         const all = boot.masters.customers.filter((c) => c.active);
-        const c = dev?.customer_name ? all.find((x) => norm(x.name) === norm(dev.customer_name)) : null;
+        const buyer = dev?.customer_name || sale?.customer_name || '';
+        const c = buyer ? all.find((x) => norm(x.name) === norm(buyer)) : null;
         setF((x) => ({
           ...x, printer_sn: d.printer_sn, printer_model: dev?.printer_model || x.printer_model, purchase_date: dev?.invoice_date || x.purchase_date,
           ...(c ? {
@@ -113,9 +115,13 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
             customer_phone: c.phone || '', customer_address: c.address || '', customer_city: c.city || dev?.customer_city || '', customer_state: c.state || '',
             customer_postal: c.postal || '', customer_country: c.country || 'India',
           } : {}),
+          // Sent by the customer on the repair page: their own contact details win.
+          ...(d.rq_ref ? { customer_contact_name: d.rq_name || '', customer_email: d.rq_email || '', customer_phone: d.rq_phone || '',
+            ...(!c && d.rq_company ? { customer_company: d.rq_company } : {}) } : {}),
+          purchase_date: dev?.invoice_date || sale?.invoice_date || x.purchase_date,
         }));
         const cf = configFill(d.config);
-        setParts([{ ...newPart(), faulty_part: d.faulty_part || '', tph_mileage: cf?.tph_mileage ?? '', failure_description: cf?.failure || '' }]);
+        setParts([{ ...newPart(), faulty_part: d.faulty_part || '', tph_mileage: cf?.tph_mileage ?? '', failure_description: [d.rq_problem, cf?.failure].filter(Boolean).join(' · ') }]);
         if (cf) setF((x) => ({ ...x, printer_mileage: cf.printer_mileage ?? x.printer_mileage, fw_version: cf.fw_version || x.fw_version, printer_model: x.printer_model || cf.model || '' }));
         setDraft(d);
         const sk = d.photo_skip || [];
@@ -368,6 +374,11 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
           <Link to={editing ? `/rma/${id}` : draft ? '/drafts' : '/rma'} className="small muted" style={{ textDecoration: 'none' }}>← {editing ? ticketNo : draft ? 'Drafts' : 'RMAs'}</Link>
           <h1>{editing ? 'Edit RMA' : draft ? <>Draft · <span className="mono">{draft.printer_sn}</span></> : 'New RMA'}</h1>
           {draft && <p className="muted">From {draft.source_name || 'a photo zip'} · made by {draft.created_by} on {fmtMs(draft.created_at)}. No RMA number yet and the customer has not been emailed. Check every field, then Accept — all the normal RMA checks run.</p>}
+          {draft?.rq_ref && <div className="panel" style={{ marginTop: 8 }}><b>Sent by the customer ({draft.rq_ref})</b>
+            <div className="small">{draft.rq_name} · {draft.rq_email} · {draft.rq_phone}{draft.rq_company ? ` · typed company: ${draft.rq_company}` : ''}</div>
+            {draft.check?.sale && <div className="small">Zoho invoice {draft.check.sale.invoice_no} ({fmtDate(draft.check.sale.invoice_date)}) to <b>{draft.check.sale.customer_name}</b></div>}
+            {draft.rq_problem && <div className="small">Problem: {draft.rq_problem}</div>}
+            {draft.rq_flags && <div className="small err-text">Check: {draft.rq_flags}</div>}</div>}
           {!editing && !draft && <p className="muted">Several faulty parts from one device? Add each part below — each gets its own RMA number and OEM form.</p>}
           {editing && status && <p style={{ marginTop: 6 }}><Status s={status} /></p>}
         </div>
