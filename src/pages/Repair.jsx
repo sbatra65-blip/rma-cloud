@@ -401,8 +401,8 @@ function PayBox({ pay, count, total, utr, setUtr, shot, setShot }) {
       <div><b>Processing fee: ₹{total.toFixed(2)}</b>
         <p className="small" style={{ margin: '2px 0 0' }}>₹{pay.fee} + GST {pay.gst}% (₹{gstAmt.toFixed(2)}) = ₹{(pay.fee + gstAmt).toFixed(2)} per printer × {count} printer{count === 1 ? '' : 's'} not found in our sales records</p>
         <p className="small muted" style={{ margin: '4px 0 8px' }}>Scan with any UPI app (GPay, PhonePe, Paytm) — the amount is filled in.</p>
-        <div className="small">Or type our UPI ID in your app: <b className="mono">{pay.upi}</b>{pay.payee ? ` · ${pay.payee}` : ''}
-          <button type="button" className="linkbtn" onClick={() => navigator.clipboard?.writeText(pay.upi)}>Copy</button></div>
+        <div className="small">Or type our UPI ID in your app: <b className="mono">{pay.upi}</b>{pay.payee ? ` · ${pay.payee}` : ''}{' '}
+          <button type="button" className="linkbtn" style={{ marginLeft: 4 }} onClick={() => navigator.clipboard?.writeText(pay.upi)}>Copy</button></div>
         {pay.bank && <div className="small" style={{ marginTop: 6, whiteSpace: 'pre-line' }}><b>Bank transfer:</b> {pay.bank}</div>}
         {pay.note && <p className="small ok-text" style={{ margin: '8px 0 0' }}>{pay.note}</p>}
         <label className="rp-field"><span>UTR / reference number after paying</span><input value={utr} onChange={(e) => setUtr(e.target.value)} placeholder="12-digit UTR" inputMode="numeric" /></label>
