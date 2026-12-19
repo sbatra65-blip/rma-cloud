@@ -68,7 +68,11 @@ export function migrateCarePack(sql) {
   for (const [name, y] of [['1 Year', 1], ['2 Year', 2], ['3 Year', 3], ['4 Year', 4], ['5 Year', 5], ['Comprehensive Care Pack', 5]]) {
     sql.exec('INSERT OR IGNORE INTO cp_types (name, duration_years, created_at) VALUES (?,?,?)', name, y, now);
   }
-  // Cover period override per invoice set (blank = from the invoice date for the care pack length).
+  migrateCoverDates(sql);
+}
+// Cover period override per invoice set (blank = from the invoice date for the care pack length). Runs on every start.
+export function migrateCoverDates(sql) {
+  if (!sql.exec("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'cp_batches'").toArray().length) return;
   const bc = sql.exec('PRAGMA table_info(cp_batches)').toArray().map((c) => c.name);
   for (const c of ['cover_from', 'cover_to']) if (!bc.includes(c)) sql.exec(`ALTER TABLE cp_batches ADD COLUMN ${c} TEXT`);
 }

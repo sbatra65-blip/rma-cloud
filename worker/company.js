@@ -20,7 +20,7 @@ import { migrateWarranty, warrantyMethods } from './warranty.js';
 import { DurableObject } from 'cloudflare:workers';
 import { uuid } from './crypto.js';
 import { Checker, ValidationError, today, istParts, daysBetween } from './validate.js';
-import { CP_DEFAULTS, carePackMethods, migrateCarePack } from './carepack.js';
+import { CP_DEFAULTS, carePackMethods, migrateCarePack, migrateCoverDates } from './carepack.js';
 
 const SCHEMA_VERSION = 5;
 const CHUNK = 1_500_000; // bytes per stored file chunk (row limit is 2 MB)
@@ -171,7 +171,7 @@ export class Company extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    ctx.blockConcurrencyWhile(async () => { this.migrate(); migrateChase(this.sql); migrateOemMail(this.sql); migrateShipRead(this.sql); migrateWarranty(this.sql); });
+    ctx.blockConcurrencyWhile(async () => { this.migrate(); migrateChase(this.sql); migrateOemMail(this.sql); migrateShipRead(this.sql); migrateWarranty(this.sql); migrateCoverDates(this.sql); });
   }
 
   // Transactions that block deleting the company from the console (masters and settings do not count).
