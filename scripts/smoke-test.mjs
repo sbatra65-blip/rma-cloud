@@ -602,6 +602,17 @@ r = await owner('POST', `/api/carepack/${calId}/period`, { cover_from: '2026-01-
 ok(r.status === 200 && r.data.devices[0].warranty_end === '2026-12-31', 'Admin sets the dates on an existing invoice; serials follow');
 r = await owner('POST', `/api/carepack/${calId}/product`, { oem_brand: 'TSC Auto ID', printer_model: 'TE310', care_pack_type: '2 Year' });
 ok(r.status === 200 && r.data.batch.warranty_end === '2026-12-31', 'changing the care pack length keeps hand-set dates');
+r = await owner('GET', `/api/carepack/${cpId}`);
+ok(r.data.batch.sets === 2, 'detail says how many product sets the invoice has');
+r = await owner('POST', `/api/carepack/${cpId}/period`, { cover_from: '2026-01-01', cover_to: '2028-12-31', note: 'Calendar years', allSets: true });
+ok(r.status === 200 && r.data.batch.warranty_end === '2028-12-31', 'dates set for one set');
+r = await owner('GET', '/api/carepack/serial?sn=CPX0002');
+const otherSet = r.data.device;
+r = await owner('GET', '/api/carepack?q=IS-GST-2627-0300');
+const sets0300 = (r.data.rows || r.data.items || []).filter((x) => x.invoice_number === 'IS-GST-2627-0300');
+ok(sets0300.length === 2 && sets0300.every((x) => x.cover_to === '2028-12-31'), 'all sets of the invoice got the same dates', JSON.stringify(sets0300.map((x) => [x.id, x.cover_to])));
+r = await owner('POST', `/api/carepack/${cpId}/period`, { cover_from: '', cover_to: '', allSets: true });
+ok(r.status === 200 && !r.data.batch.cover_set, 'all sets back to automatic');
 
 r = await owner('POST', '/api/rma', { ticket: { ...base, printer_sn: 'CPX0001', faulty_part: 'Head', faulty_part_sn: 'ZZ1' } });
 ok(r.status === 200 && r.data.cover?.serial_number === 'CPX0001', 'RMA shows care pack cover');

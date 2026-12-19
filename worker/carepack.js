@@ -333,6 +333,7 @@ export const carePackMethods = {
     return {
       batch: { ...b, status_label: STATUS_LABEL[b.status], po_serials: b.po_serials ? JSON.parse(b.po_serials) : [], warranty_end: end, expired: !!(end && end < t),
         cover_start: this.cpStart(b), cover_set: !!(b.cover_from || b.cover_to),
+        sets: this.one('SELECT COUNT(*) AS n FROM cp_batches WHERE invoice_number = ?', b.invoice_number).n,
         auto_from: b.invoice_date || null, auto_to: b.invoice_date ? addYears(b.invoice_date, this.yearsFor(b.care_pack_type, b.duration_years)) : null,
         po_due: blank(b.po_number) ? poDue : null, po_days: blank(b.po_number) && poDue ? daysUntil(poDue, t) : null,
         pay_due: !b.oem_paid ? payDue : null, pay_days: !b.oem_paid && payDue ? daysUntil(payDue, t) : null },
@@ -526,9 +527,15 @@ export const carePackMethods = {
     return this.cpGet(user, { id });
   },
   // Cover period: from / to dates (e.g. a care pack for the calendar year sold mid-year). Blank both = back to automatic.
-  cpUpdatePeriod(user, { id, cover_from, cover_to, note }) {
+  cpUpdatePeriod(user, { id, cover_from, cover_to, note, allSets }) {
     if (!isAdmin(user)) throw err(403, 'Only an Admin can change care pack cover dates.');
-    const b = this.cpBatch(id);
+    const b0 = this.cpBatch(id);
+    // Same dates for every product set on this sales invoice (one invoice, several printer models).
+    if (allSets) {
+      const others = this.all('SELECT id FROM cp_batches WHERE invoice_number = ? AND id != ?', b0.invoice_number, b0.id);
+      for (const o of others) this.cpUpdatePeriod(user, { id: o.id, cover_from, cover_to, note });
+    }
+    const b = b0;
     const v = new Checker({ cover_from, cover_to, note }).date('cover_from', { label: 'Cover from' }).date('cover_to', { label: 'Cover to' })
       .text('note', { max: 500, label: 'Reason' }).done();
     if (v.cover_from && v.cover_to && v.cover_to <= v.cover_from) throw new ValidationError({ cover_to: 'Cover to must be after cover from' });
