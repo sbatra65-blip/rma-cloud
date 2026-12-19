@@ -32,6 +32,7 @@ import Guide from './pages/Guide.jsx';
 import BulkPhotos, { Drafts } from './pages/BulkPhotos.jsx';
 import Conversions, { ConversionDetail, ConversionForm } from './pages/Conversions.jsx';
 import { helpFor } from './help.js';
+import AppRefresh from './refresh.jsx';
 
 export default function App() {
   // Public pages for customers of a service centre: no login, no app shell.
@@ -43,6 +44,7 @@ export default function App() {
   return (
     <ToastProvider>
       <Shell />
+      <AppRefresh />
     </ToastProvider>
   );
 }

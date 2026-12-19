@@ -1,3 +1,4 @@
+import { reloadApp } from './refresh.jsx';
 import { Children, cloneElement, createContext, Fragment, isValidElement, useContext, useEffect, useId, useRef, useState } from 'react';
 import { post as apiPost } from './api.js';
 
@@ -9,7 +10,8 @@ export function VersionLabel() {
       <span className="brandlogo"><Mark size={44} still /></span>
       <p>Designed and Developed by{' '}
         <a href="https://www.infinitesolutions.co.in" target="_blank" rel="noopener noreferrer">Infinite Solutions</a></p>
-      <p>Version {__APP_VERSION__} · built {date}{__BUILD_COMMIT__ ? ` · ${__BUILD_COMMIT__}` : ''}</p>
+      <p>Version {__APP_VERSION__} · built {date}{__BUILD_COMMIT__ ? ` · ${__BUILD_COMMIT__}` : ''}
+        {' · '}<button type="button" className="linkbtn" onClick={reloadApp}>Refresh app</button></p>
     </div>
   );
 }

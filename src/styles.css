@@ -1168,3 +1168,13 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 .rp-pay { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; border: 1.5px solid #0d9488; border-radius: 12px; padding: 12px 14px; margin-top: 14px; background: rgba(13, 148, 136, .05); }
 .rp-pay > div { flex: 1; min-width: 220px; }
 .rp-pay img { border-radius: 8px; background: #fff; padding: 6px; }
+
+/* App refresh: pull-to-refresh hint and "new version" bar (installed app) */
+.pull-refresh { position: fixed; top: 0; left: 50%; z-index: 120; background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 999px; padding: 6px 14px; font-size: 0.85rem; display: flex; gap: 8px; align-items: center; box-shadow: 0 4px 14px rgba(0,0,0,0.12); }
+.pull-refresh span { display: inline-block; font-size: 1.1rem; }
+.update-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom, 0px)); z-index: 110;
+  background: var(--ink); color: #fff; border-radius: 12px; padding: 10px 14px; display: flex; gap: 12px; align-items: center;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.25); width: min(460px, calc(100vw - 24px)); box-sizing: border-box; font-size: 0.9rem; }
+.update-bar > span { flex: 1; }
+.update-bar .linkbtn { color: #cbd5e1; }
