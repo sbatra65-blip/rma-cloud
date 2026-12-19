@@ -609,9 +609,9 @@ async function handle(request, env, ctx) {
     if (m && method === 'GET') return respond(await ccall(env, user, 'cpGet', { id: m[1] }));
     m = path.match(/^\/api\/carepack\/(\d{1,12})\/po-candidates$/);
     if (m && method === 'GET') return respond(await ccall(env, user, 'cpPoCandidates', { id: m[1] }));
-    m = path.match(/^\/api\/carepack\/(\d{1,12})\/(header|product|override|serials|oem|paid|remove)$/);
+    m = path.match(/^\/api\/carepack\/(\d{1,12})\/(header|product|period|override|serials|oem|paid|remove)$/);
     if (m && method === 'POST') {
-      const fn = { header: 'cpUpdateHeader', product: 'cpUpdateProduct', override: 'cpOverride', serials: 'cpReplaceSerials', oem: 'cpOemDetails', paid: 'cpSetPaid', remove: 'cpRemoveDoc' }[m[2]];
+      const fn = { header: 'cpUpdateHeader', product: 'cpUpdateProduct', period: 'cpUpdatePeriod', override: 'cpOverride', serials: 'cpReplaceSerials', oem: 'cpOemDetails', paid: 'cpSetPaid', remove: 'cpRemoveDoc' }[m[2]];
       return respond(await ccall(env, user, fn, { ...(await body(request, 256 * 1024)), id: m[1] }));
     }
     m = path.match(/^\/api\/carepack\/(\d{1,12})\/pdf$/);

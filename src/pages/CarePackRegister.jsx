@@ -5,7 +5,14 @@ import { parseColumnInvoice } from '../../worker/colinvoice.js';
 import { detectBrandFromModel, eqCI, parseInvoicePdfText, serialsFromAnything } from '../../worker/catalog.js';
 import { Field, Icon, Link, ago, can, navigate, todayISO, useToast } from '../ui.jsx';
 
-const blankProduct = () => ({ printer_item_name: '', care_pack_item_name: '', printer_model: '', oem_brand: '', care_pack_type: '', qty: '', serial_text: '', edit_reason: '', added: false });
+const blankProduct = () => ({ printer_item_name: '', care_pack_item_name: '', printer_model: '', oem_brand: '', care_pack_type: '', qty: '', serial_text: '', edit_reason: '', added: false, cover_from: '', cover_to: '' });
+// Same as the server: whole years, 29 Feb → 28 Feb.
+function addYearsISO(iso, years) {
+  if (!iso || !years) return '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const last = new Date(Date.UTC(y + years, m, 0)).getUTCDate();
+  return `${y + years}-${String(m).padStart(2, '0')}-${String(Math.min(d, last)).padStart(2, '0')}`;
+}
 const blankHeader = () => ({ invoice_number: '', source_invoice_number: '', customer_name: '', customer_city: '', invoice_date: '', irn: '', irn_ack_no: '', irn_ack_date: '', notes: '', edit_reason: '', admin_override: false, override_confirmed: false });
 
 export default function CarePackRegister({ user, boot }) {
@@ -273,6 +280,18 @@ export default function CarePackRegister({ user, boot }) {
                   {p.care_pack_type && !types.some((t) => t.name === p.care_pack_type) && <option>{p.care_pack_type}</option>}
                 </select>
               </Field>
+              {(() => {
+                const yrs = Number(types.find((t) => t.name === p.care_pack_type)?.duration_years) || Number((p.care_pack_type.match(/(\d+)\s*Y/i) || [])[1]) || 0;
+                const autoFrom = h.invoice_date || '';
+                const from = p.cover_from || autoFrom;
+                const autoTo = addYearsISO(from, yrs);
+                return <>
+                  <Field label="Cover from" hint={p.cover_from ? 'Set by hand' : 'From the invoice date'} error={errors[`p${i}_cover_from`]}>
+                    <input type="date" value={from} disabled={!admin} title={admin ? undefined : 'Only an Admin can change cover dates'} onChange={(e) => setProd(i, 'cover_from', e.target.value === autoFrom ? '' : e.target.value)} /></Field>
+                  <Field label="Cover to" hint={p.cover_to ? 'Set by hand' : yrs ? `${yrs} year${yrs === 1 ? '' : 's'} from cover start` : 'Choose the care pack length'} error={errors[`p${i}_cover_to`]}>
+                    <input type="date" value={p.cover_to || autoTo} min={from || undefined} disabled={!admin} title={admin ? undefined : 'Only an Admin can change cover dates'} onChange={(e) => setProd(i, 'cover_to', e.target.value === autoTo ? '' : e.target.value)} /></Field>
+                </>;
+              })()}
               <Field label="Qty (units)" hint="Leave blank to use the serial count"><input type="text" inputMode="numeric" value={p.qty} onChange={(e) => setProd(i, 'qty', e.target.value.replace(/\D/g, ''))} /></Field>
             </div>
             <Field label="Printer serial numbers" className="wide" required error={errors[`p${i}_serials`]}

@@ -583,6 +583,25 @@ r = await owner('GET', '/api/carepack/serial?sn=cpx 0001');
 ok(r.data.device?.warranty_end === '2029-10-01' && !r.data.device.expired, 'serial lookup + 3-year cover end');
 r = await owner('GET', `/api/carepack/${cpId}`);
 ok(r.data.canDelete && r.data.canEditDevices, 'fresh batch editable and deletable');
+// Cover dates: a calendar-year care pack sold mid-year (invoice 07-06-2026, cover 01-01-2026 to 31-12-2026)
+r = await owner('POST', '/api/carepack/register', cp({ invoice_number: 'IS-GST-2627-0067', invoice_date: '2026-06-07',
+  products: [{ printer_model: 'TE310', oem_brand: 'TSC Auto ID', care_pack_type: '1 Year', serial_text: 'CAL2026A', qty: 1, cover_from: '2026-01-01', cover_to: '2026-12-31' }] }));
+ok(r.status === 200, 'register with cover dates set by hand', JSON.stringify(r.data));
+const calId = r.data.ids?.[0];
+r = await owner('GET', '/api/carepack/serial?sn=CAL2026A');
+ok(r.data.device?.warranty_end === '2026-12-31', 'serial cover ends 31-12-2026, not a year after the invoice', JSON.stringify(r.data.device));
+r = await owner('GET', `/api/carepack/${calId}`);
+ok(r.data.batch.cover_start === '2026-01-01' && r.data.batch.cover_set && r.data.batch.auto_to === '2027-06-07', 'detail shows hand-set dates and the automatic ones');
+r = await owner('POST', `/api/carepack/${calId}/period`, { cover_from: '2026-01-01', cover_to: '2025-12-31', note: 'x' });
+ok(r.status === 422 && r.data.fields?.cover_to, 'cover to must be after cover from');
+r = await owner('POST', `/api/carepack/${calId}/period`, { cover_from: '2026-01-01', cover_to: '2026-12-31' });
+ok(r.status === 422 && r.data.fields?.note, 'reason needed for hand-set dates');
+r = await owner('POST', `/api/carepack/${calId}/period`, { cover_from: '', cover_to: '' });
+ok(r.status === 200 && r.data.batch.warranty_end === '2027-06-07' && !r.data.batch.cover_set, 'back to automatic dates');
+r = await owner('POST', `/api/carepack/${calId}/period`, { cover_from: '2026-01-01', cover_to: '2026-12-31', note: 'Calendar year 2026 care pack' });
+ok(r.status === 200 && r.data.devices[0].warranty_end === '2026-12-31', 'Admin sets the dates on an existing invoice; serials follow');
+r = await owner('POST', `/api/carepack/${calId}/product`, { oem_brand: 'TSC Auto ID', printer_model: 'TE310', care_pack_type: '2 Year' });
+ok(r.status === 200 && r.data.batch.warranty_end === '2026-12-31', 'changing the care pack length keeps hand-set dates');
 
 r = await owner('POST', '/api/rma', { ticket: { ...base, printer_sn: 'CPX0001', faulty_part: 'Head', faulty_part_sn: 'ZZ1' } });
 ok(r.status === 200 && r.data.cover?.serial_number === 'CPX0001', 'RMA shows care pack cover');
@@ -624,7 +643,7 @@ ok(r.status === 200 && r.data.batch.status === 'IMPORTED' && r.data.audits.lengt
 r = await owner('GET', '/api/carepack/pending');
 ok(r.status === 200 && r.data.noPo.length >= 2, 'pending report');
 r = await owner('GET', '/api/dashboard');
-ok(r.data.carePack.devices === 4 && r.data.carePack.batches === 3, 'dashboard care pack counts', r.data.carePack);
+ok(r.data.carePack.devices === 5 && r.data.carePack.batches === 4, 'dashboard care pack counts', r.data.carePack);
 
 console.log('Users and roles (company INF)');
 r = await owner('POST', '/api/admin/users', { name: 'Ravi Tech', email: 'ravi@example.com', role: 'Technician' });
@@ -639,6 +658,8 @@ r = await enroll(ravi, r.data);
 ok(r.status === 200 && r.data.user.role === 'Technician', 'technician set up with 2FA');
 r = await ravi('POST', '/api/masters/oems', { code: 'HON', name: 'Honeywell' });
 ok(r.status === 403, 'technician cannot edit masters');
+r = await ravi('POST', `/api/carepack/${calId}/period`, { cover_from: '2026-01-01', cover_to: '2027-12-31', note: 'try' });
+ok(r.status === 403, 'only an Admin can change cover dates');
 r = await ravi('GET', '/api/reminders/preview');
 ok(r.status === 403, 'only an Admin can preview reminders');
 r = await ravi('GET', '/api/settings/mail-sender');

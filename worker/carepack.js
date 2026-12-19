@@ -68,9 +68,20 @@ export function migrateCarePack(sql) {
   for (const [name, y] of [['1 Year', 1], ['2 Year', 2], ['3 Year', 3], ['4 Year', 4], ['5 Year', 5], ['Comprehensive Care Pack', 5]]) {
     sql.exec('INSERT OR IGNORE INTO cp_types (name, duration_years, created_at) VALUES (?,?,?)', name, y, now);
   }
+  // Cover period override per invoice set (blank = from the invoice date for the care pack length).
+  const bc = sql.exec('PRAGMA table_info(cp_batches)').toArray().map((c) => c.name);
+  for (const c of ['cover_from', 'cover_to']) if (!bc.includes(c)) sql.exec(`ALTER TABLE cp_batches ADD COLUMN ${c} TEXT`);
 }
 
 export const carePackMethods = {
+  // ---------- cover period ----------
+  // Start: the typed "cover from" date, else the sales invoice date. End: the typed "cover to", else start + care pack years.
+  cpStart(b, date) { return b.cover_from || date || b.invoice_date || null; },
+  cpEnd(b, years, date) {
+    if (b.cover_to) return b.cover_to;
+    const st = this.cpStart(b, date);
+    return st ? addYears(st, years ?? this.yearsFor(b.care_pack_type, b.duration_years)) : null;
+  },
   // ---------- settings + years ----------
   cpSettings() {
     const s = this.settings();
@@ -168,7 +179,7 @@ export const carePackMethods = {
       }
     }
     const years = this.yearsFor(b.care_pack_type, b.duration_years);
-    const end = addYears(b.invoice_date || today(), years);
+    const end = this.cpEnd(b, years, b.invoice_date || today());
     this.sql.exec(`INSERT INTO cp_devices (batch_id, serial_number, oem_brand, care_pack_type, original_model, warranty_end, overridden,
       override_by, override_at, override_reason, created_at) VALUES (?,?,?,?,?,?,1,?,?,?,?)`,
     b.id, sn, b.oem_brand, b.care_pack_type, nz(model) || b.printer_model, end, user.name, now, String(reason).trim().slice(0, 1000), now);
@@ -186,12 +197,12 @@ export const carePackMethods = {
       OR EXISTS (SELECT 1 FROM cp_devices d WHERE d.batch_id = b.id AND (d.serial_number LIKE ?1 OR d.original_model LIKE ?1))` : '';
     const rows = this.all(`SELECT b.id, b.invoice_number, b.line_set_index, b.customer_name, b.oem_brand, b.printer_model, b.care_pack_type,
       b.device_count, b.invoice_qty, b.po_number, b.oem_invoice_number, b.oem_pdf_name IS NOT NULL AS has_pdf, b.verified, b.status,
-      b.created_at, b.overridden, b.invoice_date, b.oem_paid, b.duration_years,
+      b.created_at, b.overridden, b.invoice_date, b.oem_paid, b.duration_years, b.cover_from, b.cover_to,
       (SELECT MAX(warranty_end) FROM cp_devices d WHERE d.batch_id = b.id) AS max_end
       FROM cp_batches b ${where} ORDER BY b.created_at DESC LIMIT 2000`, ...(q ? [s] : []));
     const t = today();
     const all = rows.map((r) => {
-      const end = r.max_end || (r.invoice_date ? addYears(r.invoice_date, this.yearsFor(r.care_pack_type, r.duration_years)) : null);
+      const end = r.max_end || this.cpEnd(r);
       return { ...r, has_pdf: !!r.has_pdf, status_label: STATUS_LABEL[r.status] || r.status, warranty_end: end, expired: !!(end && end < t) };
     });
     // Status buttons: counts follow the search box; the chosen button narrows the list.
@@ -309,7 +320,7 @@ export const carePackMethods = {
     const t = today();
     const lim = this.limits();
     const end = devices.reduce((m, d) => (d.warranty_end && (!m || d.warranty_end > m) ? d.warranty_end : m), null)
-      || (b.invoice_date ? addYears(b.invoice_date, this.yearsFor(b.care_pack_type, b.duration_years)) : null);
+      || this.cpEnd(b);
     const rmas = this.all(`SELECT t.id, t.ticket_no, t.status, t.printer_sn, t.faulty_part FROM tickets t
       JOIN cp_devices d ON d.serial_number = t.printer_sn_norm WHERE d.batch_id = ? ORDER BY t.created_at DESC LIMIT 50`, b.id);
     const del = this.cpDeleteCheck(b);
@@ -317,6 +328,8 @@ export const carePackMethods = {
     const payDue = b.oem_invoice_date ? addDays(b.oem_invoice_date, lim.pay) : null;
     return {
       batch: { ...b, status_label: STATUS_LABEL[b.status], po_serials: b.po_serials ? JSON.parse(b.po_serials) : [], warranty_end: end, expired: !!(end && end < t),
+        cover_start: this.cpStart(b), cover_set: !!(b.cover_from || b.cover_to),
+        auto_from: b.invoice_date || null, auto_to: b.invoice_date ? addYears(b.invoice_date, this.yearsFor(b.care_pack_type, b.duration_years)) : null,
         po_due: blank(b.po_number) ? poDue : null, po_days: blank(b.po_number) && poDue ? daysUntil(poDue, t) : null,
         pay_due: !b.oem_paid ? payDue : null, pay_days: !b.oem_paid && payDue ? daysUntil(payDue, t) : null },
       devices: devices.map((d) => ({ ...d, expired: !!(d.warranty_end && d.warranty_end < t) })),
@@ -386,7 +399,10 @@ export const carePackMethods = {
     products.forEach((raw, i) => {
       const v = new Checker(raw).text('printer_item_name', { max: 200 }).text('care_pack_item_name', { max: 200 }).text('printer_model', { max: 100 })
         .text('oem_brand', { max: 50 }).text('care_pack_type', { max: 50 }).int('qty').int('line_set_index').int('oem_id').int('product_id')
-        .int('model_id').int('cp_type_id').text('edit_reason', { max: 1000 }).bool('added').done();
+        .int('model_id').int('cp_type_id').text('edit_reason', { max: 1000 }).bool('added')
+        .date('cover_from', { label: 'Cover from' }).date('cover_to', { label: 'Cover to' }).done();
+      if ((v.cover_from || v.cover_to) && !isAdmin(user)) fieldErrs[`p${i}_cover_to`] = 'Only an Admin can set cover dates by hand.';
+      if (v.cover_from && v.cover_to && v.cover_to <= v.cover_from) fieldErrs[`p${i}_cover_to`] = 'Cover to must be after cover from.';
       const serials = serialsFromAnything(raw.serial_text, Array.isArray(raw.serials) ? raw.serials : []);
       const qty = v.qty || serials.length;
       if (!serials.length) fieldErrs[`p${i}_serials`] = 'Enter at least one product serial number.';
@@ -423,7 +439,7 @@ export const carePackMethods = {
         throw err(422, `Brand mismatch detected on product set #${x.idx}: ${mm.message}. Correct OEM / model with an edit reason, or Admin Override.`);
       }
       const years = this.yearsFor(x.care_pack_type, x.cp_type_id ? this.one('SELECT duration_years FROM cp_types WHERE id = ?', x.cp_type_id)?.duration_years : null);
-      const end = addYears(h.invoice_date, years);
+      const end = this.cpEnd({ cover_from: x.cover_from, cover_to: x.cover_to }, years, h.invoice_date);
       this.ensureNotExpired(end, inv, h.invoice_date, x.care_pack_type, years);
       const overridden = !!(h.admin_override || invoiceChanged || edited || mm.hasMismatch || x.added && source === 'zoho' || !blank(x.edit_reason));
       const why = [x.edit_reason, reason].find((r) => !blank(r)) || (overridden ? (source === 'manual' ? 'Manual entry (Zoho unavailable)' : 'Edited on import') : null);
@@ -439,12 +455,12 @@ export const carePackMethods = {
         this.sql.exec(`INSERT INTO cp_batches (invoice_number, line_set_index, source, source_invoice_number, zoho_invoice_id, customer_id, customer_name,
           customer_city, invoice_date, irn, irn_ack_no, irn_ack_date, oem_id, product_id, model_id, cp_type_id, oem_brand, care_pack_type, printer_model,
           duration_years, printer_item_name, invoice_item_name, invoice_description, invoice_brand_detected, invoice_qty, device_count, status,
-          overridden, notes, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'IMPORTED', ?,?,?,?)`,
+          overridden, notes, created_at, created_by, cover_from, cover_to) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'IMPORTED', ?,?,?,?,?,?)`,
         inv, x.idx, source, invoiceChanged ? srcInv : null, zoho?.invoiceId || null, h.customer_id, h.customer_name || zoho?.customerName || null,
         h.customer_city || zoho?.customerCity || null, h.invoice_date, irn, h.irn_ack_no || zoho?.irnAckNo || null, h.irn_ack_date || zoho?.irnAckDate || null,
         x.oem_id, x.product_id, x.model_id, x.cp_type_id, x.oem_brand, x.care_pack_type, x.printer_model, years,
         x.printer_item_name || src?.printerItemName || null, x.care_pack_item_name || src?.carePackItemName || x.printer_item_name || null, desc,
-        mm.itemBrand || src?.oemBrand || x.oem_brand, x.qty, x.serials.length, overridden ? 1 : 0, notes, now, user.name);
+        mm.itemBrand || src?.oemBrand || x.oem_brand, x.qty, x.serials.length, overridden ? 1 : 0, notes, now, user.name, x.cover_from || null, x.cover_to || null);
         const bid = this.one('SELECT last_insert_rowid() AS id').id;
         ids.push(bid);
         for (const sn of x.serials) {
@@ -481,7 +497,7 @@ export const carePackMethods = {
       v.invoice_number, eqCI(v.invoice_number, b.invoice_number) ? null : b.invoice_number, v.customer_name, v.invoice_item_name, date, b.id);
     const audit = `Header edited by Admin ${user.name}${v.note ? `: ${v.note}` : ''} (was ${before})`;
     const fields = {};
-    if (date !== b.invoice_date && date) fields.warranty_end = addYears(date, this.yearsFor(b.care_pack_type, b.duration_years));
+    if (date !== b.invoice_date && date) fields.warranty_end = this.cpEnd(b, undefined, date);
     this.cpReapplyDevices(b, user, fields.warranty_end ? fields : { batch_id: b.id }, audit, false);
     this.audit(user, 'header', 'carepack', b.id, { before, after: v });
     return this.cpGet(user, { id });
@@ -496,13 +512,30 @@ export const carePackMethods = {
     if (mb && !eqCI(mb, v.oem_brand) && !isAdmin(user)) throw err(422, `${v.printer_model} is a ${mb} model. Only an Admin override can register it as ${v.oem_brand}.`);
     const t = this.one('SELECT * FROM cp_types WHERE name = ?', v.care_pack_type);
     const years = this.yearsFor(v.care_pack_type, t?.duration_years);
-    const end = addYears(b.invoice_date, years);
+    const end = this.cpEnd(b, years);
     this.ensureNotExpired(end, b.invoice_number, b.invoice_date, v.care_pack_type, years);
     this.sql.exec('UPDATE cp_batches SET oem_brand = ?, printer_model = ?, care_pack_type = ?, cp_type_id = ?, duration_years = ? WHERE id = ?',
       v.oem_brand, v.printer_model, v.care_pack_type, t?.id || null, years, b.id);
     const audit = `Brand/product/period updated by ${user.name}${v.note ? `: ${v.note}` : ''}`;
     this.cpReapplyDevices(b, user, { oem_brand: v.oem_brand, original_model: v.printer_model, care_pack_type: v.care_pack_type, warranty_end: end }, audit, false);
     this.audit(user, 'product', 'carepack', b.id, v);
+    return this.cpGet(user, { id });
+  },
+  // Cover period: from / to dates (e.g. a care pack for the calendar year sold mid-year). Blank both = back to automatic.
+  cpUpdatePeriod(user, { id, cover_from, cover_to, note }) {
+    if (!isAdmin(user)) throw err(403, 'Only an Admin can change care pack cover dates.');
+    const b = this.cpBatch(id);
+    const v = new Checker({ cover_from, cover_to, note }).date('cover_from', { label: 'Cover from' }).date('cover_to', { label: 'Cover to' })
+      .text('note', { max: 500, label: 'Reason' }).done();
+    if (v.cover_from && v.cover_to && v.cover_to <= v.cover_from) throw new ValidationError({ cover_to: 'Cover to must be after cover from' });
+    if ((v.cover_from || v.cover_to) && blank(v.note)) throw new ValidationError({ note: 'Enter a reason (e.g. calendar-year care pack)' });
+    const before = `${this.cpStart(b) || ''} → ${this.cpEnd(b) || ''}`;
+    this.sql.exec('UPDATE cp_batches SET cover_from = ?, cover_to = ? WHERE id = ?', v.cover_from, v.cover_to, b.id);
+    const nb = { ...b, cover_from: v.cover_from, cover_to: v.cover_to };
+    const end = this.cpEnd(nb);
+    const audit = `Cover period ${v.cover_from || v.cover_to ? 'set' : 'reset to automatic'} by ${user.name}: ${this.cpStart(nb) || ''} → ${end || ''} (was ${before})${v.note ? ` · ${v.note}` : ''}`;
+    if (end) this.cpReapplyDevices(b, user, { warranty_end: end }, audit, false);
+    this.audit(user, 'period', 'carepack', b.id, { cover_from: v.cover_from, cover_to: v.cover_to, before, note: v.note });
     return this.cpGet(user, { id });
   },
   cpOverride(user, { id, oem_brand, printer_model, care_pack_type, reason, confirmed }) {
@@ -512,7 +545,7 @@ export const carePackMethods = {
     const b = this.cpBatch(id);
     if (!BRANDS.includes(oem_brand)) throw new ValidationError({ oem_brand: 'Choose a brand' });
     const years = this.yearsFor(care_pack_type || b.care_pack_type);
-    const end = b.invoice_date ? addYears(b.invoice_date, years) : null;
+    const end = this.cpEnd(b, years);
     this.sql.exec('UPDATE cp_batches SET oem_brand = ?, printer_model = ?, care_pack_type = ?, duration_years = ?, overridden = 1 WHERE id = ?',
       oem_brand, nz(printer_model) || b.printer_model, nz(care_pack_type) || b.care_pack_type, years, b.id);
     this.cpReapplyDevices(b, user, { oem_brand, original_model: nz(printer_model) || b.printer_model, care_pack_type: nz(care_pack_type) || b.care_pack_type, warranty_end: end },
@@ -530,7 +563,7 @@ export const carePackMethods = {
     this.ensureNoDuplicateSerials(list, b.id);
     const old = this.all('SELECT * FROM cp_devices WHERE batch_id = ?', b.id);
     const keep = new Map(old.map((d) => [d.serial_number.toUpperCase(), d]));
-    const end = b.invoice_date ? addYears(b.invoice_date, this.yearsFor(b.care_pack_type, b.duration_years)) : null;
+    const end = this.cpEnd(b);
     const now = Date.now();
     this.ctx.storage.transactionSync(() => {
       this.sql.exec('DELETE FROM cp_devices WHERE batch_id = ?', b.id);

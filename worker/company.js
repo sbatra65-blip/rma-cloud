@@ -507,7 +507,7 @@ export class Company extends DurableObject {
       // care pack (finer role checks inside each method)
       cpList: 'read', cpRegistry: 'read', cpGet: 'read', cpFindSerial: 'read', cpCustomers: 'read', cpSerials: 'read', cpPending: 'read',
       cpPoCandidates: 'read', cpGetPdf: 'read', cpDraftGet: 'read', cpOverrideLog: 'read',
-      cpRegister: 'edit', cpZohoPreview: 'edit', cpUpdateHeader: 'edit', cpUpdateProduct: 'edit', cpOverride: 'edit', cpReplaceSerials: 'edit',
+      cpRegister: 'edit', cpZohoPreview: 'edit', cpUpdateHeader: 'edit', cpUpdateProduct: 'edit', cpUpdatePeriod: 'edit', cpOverride: 'edit', cpReplaceSerials: 'edit',
       cpDelete: 'edit', cpOemDetails: 'edit', cpPutPdf: 'edit', cpSetPaid: 'edit', cpRemoveDoc: 'edit', cpPoPreview: 'edit', cpPoConfirm: 'edit',
       cpZohoPos: 'edit', cpDraftSave: 'edit', cpDraftClear: 'edit', createChallan: 'edit',
       migrateStatus: 'admin', migrateMasters: 'admin', migrateTickets: 'admin', migratePhotoCheck: 'admin', migratePhoto: 'admin',

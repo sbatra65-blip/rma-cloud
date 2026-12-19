@@ -91,7 +91,9 @@ export default function CarePackDetail({ user, boot, id }) {
             <dt>Printer item</dt><dd>{b.printer_item_name || '—'}</dd>
             <dt>Care pack item</dt><dd>{b.invoice_item_name || '—'}</dd>
             <dt>Brand on invoice</dt><dd>{b.invoice_brand_detected || '—'}</dd>
-            <dt>Cover</dt><dd>{b.care_pack_type} · till <b>{fmtDate(b.warranty_end)}</b></dd>
+            <dt>Cover</dt><dd>{b.care_pack_type} · <b>{fmtDate(b.cover_start)}</b> to <b>{fmtDate(b.warranty_end)}</b>
+              {b.cover_set ? <span className="pill warn" title={`Automatic would be ${fmtDate(b.auto_from)} to ${fmtDate(b.auto_to)}`}>Dates set by hand</span> : <span className="tiny muted"> (from invoice date)</span>}
+              {admin && <button className="btn ghost small" style={{ marginLeft: 6 }} onClick={() => setDlg('period')}><Icon name="edit" size={14} /> Change dates</button>}</dd>
             <dt>Qty / devices</dt><dd>{b.invoice_qty} / {b.device_count}</dd>
             {b.irn && <><dt>IRN</dt><dd className="mono small">{b.irn}</dd></>}
             <dt>Source</dt><dd>{b.source === 'zoho' ? 'Zoho Books' : b.source === 'pdf' ? 'Invoice PDF' : 'Typed in'} · {b.created_by} · {fmtMs(b.created_at)}</dd>
@@ -157,6 +159,8 @@ export default function CarePackDetail({ user, boot, id }) {
 
       <ProductDialog open={dlg === 'product'} b={b} boot={boot} busy={busy} onClose={() => setDlg(null)}
         onSave={(v) => run(() => post(`/api/carepack/${b.id}/product`, v), 'Brand, model and period updated. Cover dates recalculated.')} />
+      <PeriodDialog open={dlg === 'period'} b={b} busy={busy} onClose={() => setDlg(null)}
+        onSave={(v) => run(() => post(`/api/carepack/${b.id}/period`, v), 'Cover dates updated for all serials on this invoice.')} />
       <HeaderDialog open={dlg === 'header'} b={b} busy={busy} onClose={() => setDlg(null)}
         onSave={(v) => run(() => post(`/api/carepack/${b.id}/header`, v), 'Invoice details updated.')} />
       <OverrideDialog open={dlg === 'override'} b={b} boot={boot} busy={busy} onClose={() => setDlg(null)}
@@ -221,8 +225,33 @@ function ProductDialog({ open, b, boot, busy, onClose, onSave }) {
         <Field label="Care pack period" required><select value={x.care_pack_type} onChange={(e) => setV({ ...x, care_pack_type: e.target.value })}>
           {[...new Set([...types, x.care_pack_type].filter(Boolean))].map((o) => <option key={o}>{o}</option>)}</select></Field>
         <Field label="Note"><input type="text" value={x.note} onChange={(e) => setV({ ...x, note: e.target.value })} /></Field>
-        <p className="tiny muted">Cover end dates are recalculated from the sales invoice date.</p>
+        <p className="tiny muted">Cover end dates are recalculated from the sales invoice date{b.cover_set ? ' — except here, where the dates were set by hand' : ''}.</p>
         <div className="row end"><button type="button" className="btn ghost" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy}>Save</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+function PeriodDialog({ open, b, busy, onClose, onSave }) {
+  const [v, setV] = useState(null);
+  const x = v || { cover_from: b.cover_start || '', cover_to: b.warranty_end || '', note: '' };
+  const auto = { cover_from: b.auto_from || '', cover_to: b.auto_to || '' };
+  const isAuto = x.cover_from === auto.cover_from && x.cover_to === auto.cover_to;
+  return (
+    <Dialog open={open} onClose={() => { setV(null); onClose(); }} title="Care pack cover dates">
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); onSave(isAuto ? { cover_from: '', cover_to: '', note: x.note } : x); setV(null); }}>
+        <p className="small muted">Worked out from the invoice date ({fmtDate(b.invoice_date)}) and the care pack length: {fmtDate(auto.cover_from)} to {fmtDate(auto.cover_to)}.
+          Change them when the cover runs differently — for example a care pack for the calendar year.</p>
+        <div className="row">
+          <Field label="Cover from"><input type="date" value={x.cover_from} onChange={(e) => setV({ ...x, cover_from: e.target.value })} /></Field>
+          <Field label="Cover to"><input type="date" value={x.cover_to} min={x.cover_from || undefined} onChange={(e) => setV({ ...x, cover_to: e.target.value })} /></Field>
+        </div>
+        {!isAuto && <Field label="Reason" required><input type="text" value={x.note} placeholder="e.g. Care pack for calendar year 2026" onChange={(e) => setV({ ...x, note: e.target.value })} /></Field>}
+        <p className="tiny muted">Applies to every serial on this invoice. RMA warranty checks use the new end date.</p>
+        <div className="row end">
+          {b.cover_set && <button type="button" className="btn ghost" disabled={busy} onClick={() => setV({ ...auto, note: '' })}>Use automatic dates</button>}
+          <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+          <button className="btn primary" disabled={busy || (!isAuto && !x.note.trim()) || !x.cover_to}>Save</button></div>
       </form>
     </Dialog>
   );
