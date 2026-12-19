@@ -40,12 +40,14 @@ export default function AppRefresh() {
     const onVis = () => { if (document.visibilityState === 'visible') check(); };
     document.addEventListener('visibilitychange', onVis);
     const t = setInterval(check, 10 * 60000);
-    return () => { document.removeEventListener('visibilitychange', onVis); clearInterval(t); };
+    const first = setTimeout(check, 3000); // also right after the app opens (the phone app often resumes an old page)
+    return () => { document.removeEventListener('visibilitychange', onVis); clearInterval(t); clearTimeout(first); };
   }, []);
 
   useEffect(() => {
     if (!installed()) return undefined;
-    const busy = (e) => e.target.closest?.('input, textarea, select, [contenteditable], .dialog, dialog, .no-pull');
+    // Never on the customer repair page: a reload there would lose photos being uploaded.
+    const busy = (e) => e.target.closest?.('input, textarea, select, [contenteditable], .dialog, dialog, .no-pull, .repairpage');
     const down = (e) => { start.current = window.scrollY <= 0 && e.touches.length === 1 && !busy(e) ? e.touches[0].clientY : null; };
     const move = (e) => {
       if (start.current === null) return;

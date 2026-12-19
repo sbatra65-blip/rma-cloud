@@ -37,9 +37,9 @@ import AppRefresh from './refresh.jsx';
 export default function App() {
   // Public pages for customers of a service centre: no login, no app shell.
   const p = location.pathname;
-  if (p.startsWith('/t/') || p === '/track') return <ToastProvider><Track path={p} /></ToastProvider>;
+  if (p.startsWith('/t/') || p === '/track') return <ToastProvider><Track path={p} /><AppRefresh /></ToastProvider>;
   if (p === '/privacy' || p === '/terms') return <Legal path={p} />;
-  if (p === '/repair' || p.startsWith('/repair/')) return <ToastProvider><Repair path={p} /></ToastProvider>;
+  if (p === '/repair' || p.startsWith('/repair/')) return <ToastProvider><Repair path={p} /><AppRefresh /></ToastProvider>;
   if (p === '/help') return <Guide />;
   return (
     <ToastProvider>
