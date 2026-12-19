@@ -53,6 +53,12 @@ const GST_STATE = { '01': 'Jammu and Kashmir', '02': 'Himachal Pradesh', '03': '
   17: 'Meghalaya', 18: 'Assam', 19: 'West Bengal', 20: 'Jharkhand', 21: 'Odisha', 22: 'Chhattisgarh', 23: 'Madhya Pradesh', 24: 'Gujarat',
   26: 'Dadra and Nagar Haveli and Daman and Diu', 27: 'Maharashtra', 29: 'Karnataka', 30: 'Goa', 31: 'Lakshadweep', 32: 'Kerala', 33: 'Tamil Nadu',
   34: 'Puducherry', 35: 'Andaman and Nicobar Islands', 36: 'Telangana', 37: 'Andhra Pradesh', 38: 'Ladakh' };
+function youtubeId(v) {
+  const s = String(v || '').trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+  const m = s.match(/^https:\/\/(?:www\.|m\.)?(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/))([A-Za-z0-9_-]{11})(?:[?&#/].*)?$/);
+  return m ? m[1] : '';
+}
 const fullAddress = (s) => [s.address, s.city, s.state, s.pin].filter(Boolean).join(', ');
 
 export function migrateRepair(sql) {
@@ -84,7 +90,7 @@ export const repairMethods = {
   repairCfg() {
     const g = (k, d = '') => this.one('SELECT value FROM meta WHERE key = ?', `repair:${k}`)?.value ?? d;
     return { on: g('on', '0') === '1', notify: g('notify', '').split(',').map((x) => x.trim()).filter(Boolean), promo: g('promo', ''),
-      fee: Number(g('fee', '0')) || 0, gst: g('gst', '18') === '' ? 18 : Number(g('gst', '18')), upi: g('upi', ''), payee: g('payee', ''), bank: g('bank', ''), verify: g('verify', '0') === '1', siteOnly: g('site_only', '0') === '1', siteUrl: g('site_url', ''), sites: g('sites', ''), feeNote: g('fee_note', '₹100 is adjustable: we will give you ₹100 off your next purchase from us — a new printer, labels or ribbons.') };
+      fee: Number(g('fee', '0')) || 0, gst: g('gst', '18') === '' ? 18 : Number(g('gst', '18')), upi: g('upi', ''), payee: g('payee', ''), bank: g('bank', ''), verify: g('verify', '0') === '1', siteOnly: g('site_only', '0') === '1', video: g('video', ''), siteUrl: g('site_url', ''), sites: g('sites', ''), feeNote: g('fee_note', '₹100 is adjustable: we will give you ₹100 off your next purchase from us — a new printer, labels or ribbons.') };
   },
   // Staff (Admin): settings on the Automations page.
   repairSettings() {
@@ -93,7 +99,10 @@ export const repairMethods = {
       ? this.one('SELECT COUNT(*) AS n, MAX(at) AS last FROM repair_requests') : { n: 0, last: null };
     return { ...c, bulkOn: this.bulkOn(), requests: n.n, lastRequest: n.last };
   },
-  repairSave(user, { on, notify, promo, fee, gst, upi, payee, bank, feeNote, verify, siteOnly, siteUrl, sites } = {}) {
+  repairSave(user, { on, notify, promo, fee, gst, upi, payee, bank, feeNote, verify, siteOnly, siteUrl, sites, video } = {}) {
+    // How-to video: a YouTube link or id; only the 11-character id is kept.
+    const vid = youtubeId(video);
+    if (video && !vid) throw new ValidationError({ video: 'Paste a YouTube link, e.g. https://youtu.be/abc123XYZ_-' });
     // "Customers must start from my website": the page sends direct visitors (bookmarks, forwarded links) to this address.
     const su = String(siteUrl ?? '').trim();
     if (su && !/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}(\/[^\s<>"']*)?$/i.test(su)) throw new ValidationError({ siteUrl: 'Enter the full address, e.g. https://www.infinitesolutions.co.in/pages/rma' });
@@ -117,6 +126,7 @@ export const repairMethods = {
     set('fee', String(Math.round(amt))); set('gst', String(gstPct)); set('upi', vpa); set('payee', String(payee || '').trim().slice(0, 60));
     if (verify !== undefined) set('verify', verify ? '1' : '0');
     if (siteOnly !== undefined) set('site_only', siteOnly ? '1' : '0');
+    if (video !== undefined) set('video', vid);
     if (siteUrl !== undefined) set('site_url', su);
     if (sites !== undefined) set('sites', hosts.join(','));
     set('bank', String(bank || '').trim().slice(0, 300)); if (feeNote !== undefined) set('fee_note', String(feeNote || '').trim().slice(0, 300));
@@ -134,6 +144,7 @@ export const repairMethods = {
       if (pt?.id && this.one("SELECT value FROM meta WHERE key = 'repair:patch'")?.value !== String(pt.id)) {
         const set = (k, v) => this.sql.exec('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', k, v);
         if (pt.fee !== undefined) set('repair:fee', String(Math.max(0, Math.round(Number(pt.fee) || 0))));
+        if (pt.video !== undefined) set('repair:video', youtubeId(pt.video));
         set('repair:patch', String(pt.id));
         this.audit(null, 'repair_page_settings', 'settings', null, { patch: pt.id, fee: pt.fee, by: 'home company update' });
       }
@@ -166,7 +177,7 @@ export const repairMethods = {
     const c = this.repairCfg();
     const open = this.repairOpen();
     const own = c.siteUrl ? [String(c.siteUrl).replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '').toLowerCase()] : [];
-    return { open, verify: c.verify, ...(open && c.siteOnly && c.siteUrl ? { siteOnly: true, siteUrl: c.siteUrl, sites: [...new Set([...own, ...String(c.sites || '').split(',').filter(Boolean)])] } : {}),
+    return { open, verify: c.verify, ...(open && c.video ? { video: c.video } : {}), ...(open && c.siteOnly && c.siteUrl ? { siteOnly: true, siteUrl: c.siteUrl, sites: [...new Set([...own, ...String(c.sites || '').split(',').filter(Boolean)])] } : {}),
       ...(open && c.fee > 0 && c.upi ? { fee: c.fee, gst: c.gst, upi: c.upi, payee: c.payee, bank: c.bank, feeNote: c.feeNote } : {}) };
   },
   async repairCodeMake({ email, serial }) {

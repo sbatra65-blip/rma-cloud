@@ -61,9 +61,9 @@ export default function Repair({ path }) {
       </header>
       <main id="main">
         {!info ? <p className="muted">Loading…</p>
-          : help ? <HelpGuide slug={slug} full />
+          : help ? <HelpGuide slug={slug} full video={info.video} />
             : !info.open ? <section className="rp-card"><h1>This page isn't available</h1><p>Please contact your service provider to send printers for repair.</p></section>
-              : <Flow slug={slug} companyName={info.companyName} verify={!!info.verify} pay={info.fee > 0 && info.upi ? { fee: info.fee, gst: info.gst ?? 18, upi: info.upi, payee: info.payee, bank: info.bank, note: info.feeNote } : null} />}
+              : <Flow slug={slug} companyName={info.companyName} video={info.video || ''} verify={!!info.verify} pay={info.fee > 0 && info.upi ? { fee: info.fee, gst: info.gst ?? 18, upi: info.upi, payee: info.payee, bank: info.bank, note: info.feeNote } : null} />}
       </main>
       <p className="rp-foot">Powered by <a href="https://www.trackmyrma.com">TrackMyRMA</a> · <a href="/privacy">Privacy</a></p>
     </div>
@@ -75,7 +75,7 @@ function Steps({ at }) {
   return <ol className="rp-steps">{s.map((t, i) => <li key={t} className={i <= at ? 'on' : ''} aria-current={i === at ? 'step' : undefined}>{i + 1} {t}</li>)}</ol>;
 }
 
-function Flow({ slug, companyName, pay, verify }) {
+function Flow({ slug, companyName, pay, verify, video }) {
   const q = slug ? `?c=${slug}` : '';
   const [step, setStep] = useState(0);
   const [token, setToken] = useState('');
@@ -97,7 +97,7 @@ function Flow({ slug, companyName, pay, verify }) {
           {step === 2 && <Check q={q} token={token} pay={pay} printers={printers} setPrinters={setPrinters} onBack={() => setStep(1)} onSent={(r) => { setDone(r); setStep(3); }} />}
           {step === 3 && done && <Done r={done} companyName={companyName} onMore={() => { setPrinters([]); setDone(null); setToken(''); setWho((w) => ({ ...w, code: '', token: '', serial: '', found: null })); setStep(0); }} />}
         </section>
-        {step < 3 && <aside className="rp-help"><HelpGuide slug={slug} /></aside>}
+        {step < 3 && <aside className="rp-help"><HelpGuide slug={slug} video={video} /></aside>}
       </div>
     </>
   );
@@ -450,7 +450,7 @@ function Done({ r, companyName, onMore }) {
 }
 
 // What to send — shown beside the form, and as a full printable page at /repair/help.
-export function HelpGuide({ slug = '', full = false }) {
+export function HelpGuide({ slug = '', full = false, video = '' }) {
   const [tab, setTab] = useState('photos');
   const zipName = 'T6EV3422333130';
   const body = {
@@ -482,13 +482,16 @@ export function HelpGuide({ slug = '', full = false }) {
           <li><b>Phone:</b> no ZIP needed — use "Take a photo" or choose photos, one printer at a time.</li></ul>
         Upload all the ZIPs together — up to 50 printers.
       </>),
-    video: <p>A short video is coming soon. Until then, follow the Photos and ZIP tabs — or call us and we will help.</p>,
+    video: video ? <div className="rp-video"><iframe src={`https://www.youtube-nocookie.com/embed/${video}?rel=0`} title="How to send a printer for repair"
+        allow="accelerometer; encrypted-media; picture-in-picture; fullscreen" allowFullScreen loading="lazy" referrerPolicy="strict-origin-when-cross-origin" /></div>
+      : <p>A short video is coming soon. Until then, follow the Photos and ZIP tabs — or call us and we will help.</p>,
   };
   if (full) {
     return (
       <section className="rp-card rp-guide">
         <h1>How to send printers for repair</h1>
-        <p>1. Open the repair page{slug ? '' : ' (Send printers for repair)'}, enter your name, email (we send a 6-digit code) and mobile.</p>
+        <p>1. Open the repair page{slug ? '' : ' (Send printers for repair)'} and type the printer serial number. Then add your company, GSTIN (if registered), address, name, mobile and email.</p>
+        {video && <><div className="rp-video no-print">{body.video}</div><p className="small">Video: https://youtu.be/{video}</p></>}
         <h2>Photos</h2>{body.photos}<h2>ZIP files</h2>{body.zip}
         <h2>After you send</h2><p>You get an email listing every printer. Our team checks the photos and contacts you within one working day.</p>
         <div className="row no-print" style={{ marginTop: 14 }}><button type="button" className="btn ghost" onClick={() => window.print()}><Icon name="download" size={16} /> Save as PDF / print</button>
@@ -500,6 +503,7 @@ export function HelpGuide({ slug = '', full = false }) {
       <div className="rp-tabs" role="tablist">{[['photos', 'Photos'], ['zip', 'ZIP file'], ['video', 'Video']].map(([k, l]) =>
         <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
       <div className="rp-helpbody">{body[tab]}</div>
+      {video && tab !== 'video' && <p className="small" style={{ margin: '4px 0' }}><button type="button" className="linkbtn" onClick={() => setTab('video')}><Icon name="play" size={14} /> Watch the 2-minute video</button></p>}
       <a className="small" href={`/repair${slug ? `/${slug}` : ''}/help`} target="_blank" rel="noreferrer"><Icon name="download" size={14} /> Full guide (save as PDF)</a>
     </div>
   );
