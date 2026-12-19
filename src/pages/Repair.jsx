@@ -131,38 +131,6 @@ function SerialTable({ rows, onRemove, onRecheck }) {
   );
 }
 
-// Several printers: check their serials (cover / warranty) before the photos; each becomes a printer card.
-const KIND2 = { covered: 'ok', warranty: 'ok', ended: 'warn', notfound: '', unknown: '' };
-function MoreSerials({ q, token, first, firstCover, list, setList }) {
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  async function check(serials) {
-    setBusy(true);
-    const out = [...list];
-    for (const sn of serials) {
-      try {
-        const c = await api('POST', `/api/repair/check${q}`, { serial: sn }, { headers: { 'X-Repair-Token': token } });
-        const at = out.findIndex((x) => x.serial === sn);
-        if (at >= 0) out[at] = { serial: sn, cover: c }; else out.push({ serial: sn, cover: c });
-      } catch { /* skip */ }
-    }
-    setList(out.slice(0, 50)); setText(''); setBusy(false);
-  }
-  const parse = () => [...new Set(text.toUpperCase().split(/[\s,;]+/).map((x) => x.replace(/[^A-Z0-9\-/.]/g, '').slice(0, 40)).filter((x) => x.length >= 4 && x !== first))].slice(0, 20);
-  return (
-    <div className="rp-more">
-      <label className="rp-field"><span>More printers? <small>Type or paste their serial numbers (one per line or with commas) to check them</small></span>
-        <textarea rows={2} className="mono" value={text} onChange={(e) => setText(e.target.value.toUpperCase().replace(/[^A-Z0-9\-/.\s,;]/g, ''))} placeholder="TE2101234567&#10;T6EV3422311014" /></label>
-      <div className="row tight">
-        <button type="button" className="btn ghost" disabled={busy || !parse().length} onClick={() => check(parse())}>{busy ? 'Checking…' : `Check ${parse().length || ''} serial${parse().length === 1 ? '' : 's'}`}</button>
-        {list.length > 0 && <button type="button" className="linkbtn" disabled={busy} onClick={() => check(list.map((x) => x.serial))}><Icon name="refresh" size={14} /> Recheck all</button>}
-      </div>
-      <SerialTable rows={[{ serial: first, cover: firstCover, removable: false }, ...list]}
-        onRecheck={(sn) => check([sn])} onRemove={(sn) => setList(list.filter((y) => y.serial !== sn))} />
-    </div>
-  );
-}
-
 function cameFromSite(sites) {
   try {
     if (sessionStorage.getItem('rp-ok') === '1') return true;
@@ -210,7 +178,7 @@ function Details({ q, verify, who, setWho, onStarted }) {
     e.preventDefault(); setBusy('save');
     try {
       await api('POST', `/api/repair/profile${q}`, { name: who.name, phone: who.phone, company: who.company, problem: who.problem }, { headers: { 'X-Repair-Token': who.token } });
-      onStarted(who.token, [who.serial, ...(who.extra || []).map((x) => x.serial)]);
+      onStarted(who.token, [who.serial]);
     } catch (x) {
       if (x.status === 401 || x.status === 409) { setWho((w) => ({ ...w, token: '', code: '' })); setStage('id'); setMsg(x.message); }
       else setErrs(x.fields || { name: x.message });
@@ -221,7 +189,7 @@ function Details({ q, verify, who, setWho, onStarted }) {
   if (stage === 'id') return (
     <form onSubmit={sendCode} noValidate>
       <h1>Printer serial number</h1>
-      <p className="muted small">Start with the serial number on the printer label (back or bottom). Sending more than one printer? Add the others in the next step.</p>
+      <p className="muted small">Start with the serial number on the printer label (back or bottom). Sending more than one printer? Add their photos or ZIP files in the photos step.</p>
       <input type="text" name="website" value={who.website} onChange={set('website')} tabIndex={-1} autoComplete="off" className="hp" aria-hidden="true" />
       {F({ k: 'serial', label: 'Serial number', children: <input value={who.serial} onChange={(e) => { setWho({ ...who, serial: e.target.value.toUpperCase().replace(/[^A-Z0-9\-/.]/g, '').slice(0, 40) }); setErrs({ ...errs, serial: '' }); }} autoCapitalize="characters" spellCheck={false} className="mono" placeholder="e.g. TEBT25301453" maxLength={40} pattern="[A-Za-z0-9\-/.]{4,40}" inputMode="text" required /> })}
       {F({ k: 'email', label: 'Your email', hint: verify ? '(we send a code to confirm it)' : '(optional · for updates on this repair)', children: <input type="email" value={who.email} onChange={set('email')} autoComplete="email" required={verify} /> })}
@@ -249,7 +217,10 @@ function Details({ q, verify, who, setWho, onStarted }) {
       <p className="small">Serial <b className="mono">{who.serial}</b>{' '}
         {pill && <span className={`pill ${pill === 'covered' || pill === 'warranty' ? 'ok' : pill === 'ended' ? 'warn' : ''}`}>{found.cover.text}</span>}</p>
       {found?.match && <p className="small ok-text" role="status"><Icon name="check" size={14} /> We found this printer in our records and filled in your company. Change anything that is not right.</p>}
-      <MoreSerials q={q} token={who.token} first={who.serial} firstCover={found?.cover} list={who.extra || []} setList={(extra) => setWho((w) => ({ ...w, extra }))} />
+      <SerialTable rows={[{ serial: who.serial, cover: found?.cover, removable: false }]} />
+      <p className="small"><button type="button" className="linkbtn" onClick={() => {
+        setWho((w) => ({ ...w, serial: '', token: '', code: '', found: null, extra: [] })); setFound(null); setStage('id'); setMsg('');
+      }}><Icon name="refresh" size={14} /> Check another serial number</button></p>
       {F({ k: 'company', label: 'Company', hint: found?.match ? '' : '(optional · any spelling is fine)', children: <input value={who.company} onChange={set('company')} autoComplete="organization" /> })}
       {F({ k: 'name', label: 'Your name', children: <input value={who.name} onChange={set('name')} autoComplete="name" required /> })}
       {F({ k: 'phone', label: 'Mobile', children: <input type="tel" value={who.phone} onChange={set('phone')} autoComplete="tel" required /> })}

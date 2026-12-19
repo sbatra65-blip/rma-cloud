@@ -1183,8 +1183,15 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 .rp-morelist { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
 .rp-morelist li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.9rem; }
 
-.rp-tablewrap { overflow-x: auto; margin: 10px 0; -webkit-overflow-scrolling: touch; }
-.rp-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; min-width: 420px; }
+.rp-tablewrap { max-width: 100%; overflow-x: auto; margin: 10px 0; -webkit-overflow-scrolling: touch; }
+.rp-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 .rp-table th, .rp-table td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--line, #e2e8f0); vertical-align: middle; }
 .rp-table th { font-weight: 600; color: var(--muted, #64748b); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.02em; }
 .rp-table .nowrap { white-space: nowrap; }
+
+.repairpage main > *, .rp-card, .rp-grid > * { min-width: 0; }
+@media (max-width: 520px) {
+  .rp-table thead { display: none; }
+  .rp-table tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 8px 0; border-bottom: 1px solid var(--line, #e2e8f0); }
+  .rp-table td { border: 0; padding: 0; }
+}
