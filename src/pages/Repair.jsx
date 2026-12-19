@@ -83,9 +83,10 @@ function Flow({ slug, companyName, pay, verify }) {
       <Steps at={step} />
       <div className="rp-grid">
         <section className="rp-card">
-          {step === 0 && <Details q={q} verify={verify} who={who} setWho={setWho} onStarted={(t, sn) => {
+          {step === 0 && <Details q={q} verify={verify} who={who} setWho={setWho} onStarted={(t, sns) => {
             setToken(t);
-            if (!printers.length) setPrinters([{ key: `p${Date.now()}`, label: sn || 'Printer 1', nameSerial: sn || '', files: [] }]);
+            const list = (Array.isArray(sns) ? sns : [sns]).filter(Boolean);
+            if (!printers.length) setPrinters((list.length ? list : ['']).map((sn, k) => ({ key: `p${Date.now()}${k}`, label: sn || 'Printer 1', nameSerial: sn || '', files: [] })));
             setStep(1);
           }} />}
           {step === 1 && <Photos q={q} token={token} printers={printers} setPrinters={setPrinters} onRead={() => setStep(2)} onRestart={() => { setToken(''); setWho((w) => ({ ...w, token: '', code: '' })); setStep(0); }} />}
@@ -95,6 +96,40 @@ function Flow({ slug, companyName, pay, verify }) {
         {step < 3 && <aside className="rp-help"><HelpGuide slug={slug} /></aside>}
       </div>
     </>
+  );
+}
+
+// Several printers: check their serials (cover / warranty) before the photos; each becomes a printer card.
+const KIND2 = { covered: 'ok', warranty: 'ok', ended: 'warn', notfound: '', unknown: '' };
+function MoreSerials({ q, token, first, list, setList }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function check(serials) {
+    setBusy(true);
+    const out = [...list];
+    for (const sn of serials) {
+      try {
+        const c = await api('POST', `/api/repair/check${q}`, { serial: sn }, { headers: { 'X-Repair-Token': token } });
+        const at = out.findIndex((x) => x.serial === sn);
+        if (at >= 0) out[at] = { serial: sn, cover: c }; else out.push({ serial: sn, cover: c });
+      } catch { /* skip */ }
+    }
+    setList(out.slice(0, 50)); setText(''); setBusy(false);
+  }
+  const parse = () => [...new Set(text.toUpperCase().split(/[\s,;]+/).map((x) => x.replace(/[^A-Z0-9\-/.]/g, '').slice(0, 40)).filter((x) => x.length >= 4 && x !== first))].slice(0, 20);
+  return (
+    <div className="rp-more">
+      <label className="rp-field"><span>More printers? <small>Type or paste their serial numbers (one per line or with commas) to check them</small></span>
+        <textarea rows={2} className="mono" value={text} onChange={(e) => setText(e.target.value.toUpperCase().replace(/[^A-Z0-9\-/.\s,;]/g, ''))} placeholder="TE2101234567&#10;T6EV3422311014" /></label>
+      <div className="row tight">
+        <button type="button" className="btn ghost" disabled={busy || !parse().length} onClick={() => check(parse())}>{busy ? 'Checking…' : `Check ${parse().length || ''} serial${parse().length === 1 ? '' : 's'}`}</button>
+        {list.length > 0 && <button type="button" className="linkbtn" disabled={busy} onClick={() => check(list.map((x) => x.serial))}><Icon name="refresh" size={14} /> Recheck all</button>}
+      </div>
+      {list.length > 0 && <ul className="rp-morelist">
+        {list.map((x) => <li key={x.serial}><b className="mono">{x.serial}</b> <span className={`pill ${KIND2[x.cover?.kind] || ''}`}>{x.cover?.text}</span>
+          <button type="button" className="linkbtn" aria-label={`Remove ${x.serial}`} onClick={() => setList(list.filter((y) => y.serial !== x.serial))}>Remove</button></li>)}
+      </ul>}
+    </div>
   );
 }
 
@@ -135,7 +170,7 @@ function Details({ q, verify, who, setWho, onStarted }) {
     e.preventDefault(); setBusy('save');
     try {
       await api('POST', `/api/repair/profile${q}`, { name: who.name, phone: who.phone, company: who.company, problem: who.problem }, { headers: { 'X-Repair-Token': who.token } });
-      onStarted(who.token, who.serial);
+      onStarted(who.token, [who.serial, ...(who.extra || []).map((x) => x.serial)]);
     } catch (x) {
       if (x.status === 401 || x.status === 409) { setWho((w) => ({ ...w, token: '', code: '' })); setStage('id'); setMsg(x.message); }
       else setErrs(x.fields || { name: x.message });
@@ -174,6 +209,7 @@ function Details({ q, verify, who, setWho, onStarted }) {
       <p className="small">Serial <b className="mono">{who.serial}</b>{' '}
         {pill && <span className={`pill ${pill === 'covered' || pill === 'warranty' ? 'ok' : pill === 'ended' ? 'warn' : ''}`}>{found.cover.text}</span>}</p>
       {found?.match && <p className="small ok-text" role="status"><Icon name="check" size={14} /> We found this printer in our records and filled in your company. Change anything that is not right.</p>}
+      <MoreSerials q={q} token={who.token} first={who.serial} list={who.extra || []} setList={(extra) => setWho((w) => ({ ...w, extra }))} />
       {F({ k: 'company', label: 'Company', hint: found?.match ? '' : '(optional · any spelling is fine)', children: <input value={who.company} onChange={set('company')} autoComplete="organization" /> })}
       {F({ k: 'name', label: 'Your name', children: <input value={who.name} onChange={set('name')} autoComplete="name" required /> })}
       {F({ k: 'phone', label: 'Mobile', children: <input type="tel" value={who.phone} onChange={set('phone')} autoComplete="tel" required /> })}
@@ -217,6 +253,8 @@ function Photos({ q, token, printers, setPrinters, onRead, onRestart }) {
   async function upload() {
     const list = printers.filter((p) => p.files.length);
     if (!list.length) { setErr('Add photos or a ZIP first'); return; }
+    const empty = printers.filter((p) => !p.files.length && p.nameSerial);
+    if (empty.length) { setErr(`No photos yet for ${empty.map((p) => p.nameSerial).join(', ')}. Tap the printer, then add its photos — or remove it with the bin.`); return; }
     setErr('');
     const total = list.reduce((a, p) => a + p.files.length, 0);
     let n = 0;
@@ -260,7 +298,7 @@ function Photos({ q, token, printers, setPrinters, onRead, onRestart }) {
             <div key={p.key} className={`rp-printer ${i === active ? 'on' : ''}`} onClick={() => setActive(i)} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') setActive(i); }}>
               <div className="spread"><b>{p.nameSerial || p.label}</b>
                 <button type="button" className="iconbtn" aria-label={`Remove ${p.label}`} onClick={(e) => { e.stopPropagation(); setPrinters(printers.filter((x) => x.key !== p.key)); }}><Icon name="trash" size={16} /></button></div>
-              <div className="small muted">{p.files.length} photo{p.files.length === 1 ? '' : 's'}{/\.zip$/i.test(p.label) ? ' · from ZIP' : i === active ? ' · new photos go here' : ''}</div>
+              <div className={`small ${p.files.length ? 'muted' : 'warn-text'}`}>{p.files.length} photo{p.files.length === 1 ? '' : 's'}{/\.zip$/i.test(p.label) ? ' · from ZIP' : i === active ? ' · new photos go here' : !p.files.length ? ' · tap to add its photos' : ''}</div>
             </div>))}
           <button type="button" className="btn ghost small" onClick={addPrinter}><Icon name="plus" size={16} /> Another printer (photos)</button>
         </div>
@@ -314,7 +352,10 @@ function Check({ q, token, pay, printers, setPrinters, onBack, onSent }) {
               {!r.readSerial && !r.nameSerial && <p className="small warn-text">We couldn't read the serial. Please type it from the label.</p>}
               {!r.hasConfig && <p className="small warn-text">No configuration page found. Add a photo of it if you can, or send anyway.</p>}
               {r.aiDown && <p className="small muted">Photo reading is busy right now. Type the serial; our team will check the photos.</p>}
-              {p.cover && <span className={`pill ${KIND[p.cover.kind] || ''}`}>{p.cover.text}</span>}
+              <div className="row tight">
+                {p.cover && <span className={`pill ${KIND[p.cover.kind] || ''}`}>{p.cover.text}</span>}
+                <button type="button" className="linkbtn" disabled={!p.serial} onClick={() => recheck(i, p.serial)}><Icon name="refresh" size={14} /> Recheck</button>
+              </div>
             </div>);
         })}
       </div>

@@ -1178,3 +1178,7 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
   box-shadow: 0 6px 20px rgba(0,0,0,0.25); width: min(460px, calc(100vw - 24px)); box-sizing: border-box; font-size: 0.9rem; }
 .update-bar > span { flex: 1; }
 .update-bar .linkbtn { color: #cbd5e1; }
+
+.rp-more { margin: 10px 0 4px; padding: 10px 12px; border: 1px dashed var(--line, #cbd5e1); border-radius: 10px; }
+.rp-morelist { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 6px; }
+.rp-morelist li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 0.9rem; }
