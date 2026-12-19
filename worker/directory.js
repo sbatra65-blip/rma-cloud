@@ -127,11 +127,18 @@ export class Directory extends DurableObject {
 
   // ---------- Company limits (set from the console) ----------
   modulesOf(c) {
+    let out;
     try {
       const m = JSON.parse(c?.modules || 'null');
-      return Array.isArray(m) ? MODULES.filter((x) => m.includes(x) || (NEW_MODULES.includes(x) && !m.includes(`-${x}`))) : [...BASE_MODULES];
-    } catch { return [...BASE_MODULES]; }
+      out = Array.isArray(m) ? MODULES.filter((x) => m.includes(x) || (NEW_MODULES.includes(x) && !m.includes(`-${x}`))) : [...BASE_MODULES];
+    } catch { out = [...BASE_MODULES]; }
+    // The home company (env REPAIR_HOME, e.g. the provider's own company) gets the customer repair page
+    // unless the console has explicitly taken it away ("-repair").
+    if (this.repairHome && String(c?.code || '').toUpperCase() === this.repairHome && !out.includes('repair')
+      && !String(c?.modules || '').includes('"-repair"')) out.push('repair');
+    return out;
   }
+  get repairHome() { return String(this.env.REPAIR_HOME || '').trim().toUpperCase(); }
   idleFor(c) {
     const m = Number(c?.idle_minutes) || 0;
     return (m >= 2 && m <= 60 ? m : Number(this.env.IDLE_MINUTES || 15)) * MIN;
@@ -1136,6 +1143,8 @@ export class Directory extends DurableObject {
     const on = Array.isArray(d.modules) ? MODULES.filter((m) => d.modules.includes(m)) : [...BASE_MODULES];
     // Remember new modules switched off, so they are not switched back on by default.
     const mods = [...on, ...NEW_MODULES.filter((m) => !on.includes(m)).map((m) => `-${m}`)];
+    // The home company gets the repair page by default; remember when the console takes it away.
+    if (!on.includes('repair')) mods.push('-repair');
     return {
       contact_name: d.contactName || null, contact_email: d.contactEmail || null, contact_phone: d.contactPhone || null, address: d.address || null,
       gstin: d.gstin || null, notes: d.notes || null, max_users: Number(d.maxUsers) || 0, max_concurrent: Number(d.maxConcurrent) || 0,
@@ -1287,11 +1296,17 @@ export class Directory extends DurableObject {
   // Customer repair page: which company a link belongs to. No slug = the company set for the main screen.
   // Only companies with the "repair" add-on switched on by the operator, and active.
   repairResolve({ slug = '' } = {}) {
-    const s = String(slug || '').trim().toUpperCase();
-    const c = s ? this.one('SELECT * FROM companies WHERE upper(code) = ?', s)
+    let s = String(slug || '').trim().toUpperCase();
+    // Old/short links for the home company (env REPAIR_HOME_ALIASES, e.g. "INF").
+    const aliases = String(this.env.REPAIR_HOME_ALIASES || '').toUpperCase().split(/[,\s]+/).filter(Boolean);
+    if (s && this.repairHome && aliases.includes(s) && !this.one('SELECT id FROM companies WHERE upper(code) = ?', s)) s = this.repairHome;
+    let c = s ? this.one('SELECT * FROM companies WHERE upper(code) = ?', s)
       : this.one('SELECT * FROM companies WHERE id = ?', this.one("SELECT value FROM meta WHERE key = 'repair:main'")?.value || '');
+    // No company chosen for the main /repair page: fall back to the home company.
+    if (!s && !c && this.repairHome) c = this.one('SELECT * FROM companies WHERE upper(code) = ?', this.repairHome);
     if (!c || !c.active || !this.modulesOf(c).includes('repair')) return null;
-    return { id: c.id, name: c.name, code: c.code, slug: s ? c.code.toLowerCase() : '' };
+    const home = !!this.repairHome && String(c.code).toUpperCase() === this.repairHome;
+    return { id: c.id, name: c.name, code: c.code, slug: s ? c.code.toLowerCase() : '', home };
   }
   // Bank / UPI details shown to companies on the trial banner, read-only screen and locked login.
   consolePaymentGet() { return { payment: this.paymentInfo() || {}, trial: TRIAL }; }

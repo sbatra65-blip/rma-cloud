@@ -92,6 +92,26 @@ export const repairMethods = {
     return this.repairSettings();
   },
 
+  // Home company only: switch the page on once with the defaults from env REPAIR_HOME_DEFAULTS.
+  // Runs only while no repair setting has ever been saved, so an Admin's later choice (even "off") always wins.
+  repairSeed({ defaults } = {}) {
+    if (this.one("SELECT value FROM meta WHERE key = 'repair:on'")) return { seeded: false };
+    let d = {};
+    try { d = JSON.parse(defaults || '{}') || {}; } catch { return { seeded: false }; }
+    const notify = [...new Set(String(d.notify || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => EMAIL_RE.test(x)))].slice(0, 10);
+    const vpa = /^[A-Za-z0-9._-]{2,256}@[A-Za-z]{2,64}$/.test(String(d.upi || '')) ? String(d.upi) : '';
+    const fee = vpa ? Math.max(0, Math.min(100000, Math.round(Number(d.fee) || 0))) : 0;
+    const gst = Number.isFinite(Number(d.gst)) && Number(d.gst) >= 0 && Number(d.gst) <= 28 ? Number(d.gst) : 18;
+    if (!notify.length) return { seeded: false };
+    const set = (k, v) => this.sql.exec('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', k, v);
+    if (!this.bulkOn()) set('set:bulk_photos', '1');
+    set('repair:notify', notify.join(',')); set('repair:fee', String(fee)); set('repair:gst', String(gst));
+    set('repair:upi', vpa); set('repair:payee', String(d.payee || '').slice(0, 60));
+    set('repair:on', '1');
+    this.audit(null, 'repair_page_settings', 'settings', null, { on: true, notify, fee, upi: vpa ? 'set' : '', by: 'default for home company' });
+    return { seeded: true };
+  },
+
   // ---------- public (no login; reached only through the worker's /api/repair/* routes) ----------
   repairOpen() {
     return this.repairCfg().on && this.bulkOn();

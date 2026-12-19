@@ -47,7 +47,12 @@
     "IDLE_MINUTES": "15",
     "MAX_SESSION_HOURS": "12",
     "PBKDF2_ITERATIONS": "100000",
-    "CONSOLE_IDLE_MINUTES": "15"
+    "CONSOLE_IDLE_MINUTES": "15",
+    // Customer repair page: the provider's own company has it switched on by default (other
+    // companies need the console add-on + their Admin's switch). Remove these three to roll back.
+    "REPAIR_HOME": "IS001",
+    "REPAIR_HOME_ALIASES": "INF",
+    "REPAIR_HOME_DEFAULTS": "{\"notify\":\"sanjay@infinitesolutions.co.in,jagdish@infinitesolutions.co.in\",\"fee\":100,\"gst\":18,\"upi\":\"9311011467@hdfc\",\"payee\":\"INFINITE SOLUTIONS\"}"
     // Optional (set in the Cloudflare dashboard; keep_vars stops deploys wiping them):
     //   MAIL_FROM     e.g. "TrackMyRMA <noreply@trackmyrma.com>" — sender on your
     //                 Resend-verified domain. Without it, mail goes from Resend's test sender.

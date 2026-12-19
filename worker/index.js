@@ -1895,6 +1895,7 @@ ${r.fee ? `<p><b>Processing fee ₹${r.fee.total.toFixed(2)}</b> (₹${r.fee.bas
 async function repairRoute(request, env, ctx, url, path, method, client) {
   const slug = String(url.searchParams.get('c') || '').trim().slice(0, 12);
   const co = await dcall(env, 'repairResolve', { slug });
+  if (co?.home && env.REPAIR_HOME_DEFAULTS) await repairPC(env, co.id, 'repairSeed', { defaults: env.REPAIR_HOME_DEFAULTS });
   const closed = () => err(404, 'This page is not available. Please contact your service provider.');
   if (path === '/api/repair/info' && method === 'GET') {
     await dcall(env, 'trackLimit', { ip: `repair:${client.ip}`, max: 600 });
