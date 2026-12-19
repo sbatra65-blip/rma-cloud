@@ -75,7 +75,7 @@ function Flow({ slug, companyName, pay }) {
   const q = slug ? `?c=${slug}` : '';
   const [step, setStep] = useState(0);
   const [token, setToken] = useState('');
-  const [who, setWho] = useState({ name: '', email: '', code: '', phone: '', company: '', problem: '', website: '' });
+  const [who, setWho] = useState({ serial: '', name: '', email: '', code: '', phone: '', company: '', problem: '', website: '', token: '' });
   const [printers, setPrinters] = useState([]); // { key, label, nameSerial, files: [{name, blob}], read?, serial?, cover? }
   const [done, setDone] = useState(null);
   return (
@@ -83,10 +83,14 @@ function Flow({ slug, companyName, pay }) {
       <Steps at={step} />
       <div className="rp-grid">
         <section className="rp-card">
-          {step === 0 && <Details q={q} who={who} setWho={setWho} onStarted={(t) => { setToken(t); setStep(1); }} />}
-          {step === 1 && <Photos q={q} token={token} printers={printers} setPrinters={setPrinters} onRead={() => setStep(2)} onRestart={() => { setToken(''); setStep(0); }} />}
+          {step === 0 && <Details q={q} who={who} setWho={setWho} onStarted={(t, sn) => {
+            setToken(t);
+            if (!printers.length) setPrinters([{ key: `p${Date.now()}`, label: sn || 'Printer 1', nameSerial: sn || '', files: [] }]);
+            setStep(1);
+          }} />}
+          {step === 1 && <Photos q={q} token={token} printers={printers} setPrinters={setPrinters} onRead={() => setStep(2)} onRestart={() => { setToken(''); setWho((w) => ({ ...w, token: '', code: '' })); setStep(0); }} />}
           {step === 2 && <Check q={q} token={token} pay={pay} printers={printers} setPrinters={setPrinters} onBack={() => setStep(1)} onSent={(r) => { setDone(r); setStep(3); }} />}
-          {step === 3 && done && <Done r={done} companyName={companyName} onMore={() => { setPrinters([]); setDone(null); setToken(''); setWho((w) => ({ ...w, code: '' })); setStep(0); }} />}
+          {step === 3 && done && <Done r={done} companyName={companyName} onMore={() => { setPrinters([]); setDone(null); setToken(''); setWho((w) => ({ ...w, code: '', token: '', serial: '', found: null })); setStep(0); }} />}
         </section>
         {step < 3 && <aside className="rp-help"><HelpGuide slug={slug} /></aside>}
       </div>
@@ -95,39 +99,84 @@ function Flow({ slug, companyName, pay }) {
 }
 
 function Details({ q, who, setWho, onStarted }) {
+  // Serial number first, then the emailed code; the printer is checked against our records
+  // and, when the email belongs to that customer, the company details are filled in.
   const [errs, setErrs] = useState({});
   const [busy, setBusy] = useState('');
-  const [sent, setSent] = useState(false);
+  const [stage, setStage] = useState(who.token ? 'me' : 'id');
   const [msg, setMsg] = useState('');
+  const [found, setFound] = useState(who.found || null);
   const set = (k) => (e) => { setWho({ ...who, [k]: e.target.value }); setErrs({ ...errs, [k]: '' }); };
-  async function sendCode() {
-    setMsg(''); setBusy('code');
-    try { await post(`/api/repair/code${q}`, { email: who.email, website: who.website }); setSent(true); setMsg(`Code sent to ${who.email}. It can take a minute; check spam too.`); }
-    catch (e) { setErrs(e.fields || { email: e.message }); } finally { setBusy(''); }
+  async function sendCode(e) {
+    e?.preventDefault(); setMsg(''); setBusy('code');
+    try {
+      await post(`/api/repair/code${q}`, { serial: who.serial, email: who.email, website: who.website });
+      setStage('code'); setMsg(`We sent a 6-digit code to ${who.email}. It can take a minute; check spam too.`);
+    } catch (x) { setErrs(x.fields || { email: x.message }); } finally { setBusy(''); }
   }
-  async function start(e) {
-    e.preventDefault(); setBusy('start');
-    try { const r = await post(`/api/repair/start${q}`, who); onStarted(r.token); }
-    catch (x) { setErrs(x.fields || { code: x.message }); } finally { setBusy(''); }
+  async function verify(e) {
+    e.preventDefault(); setBusy('verify');
+    try {
+      const r = await post(`/api/repair/start${q}`, { email: who.email, code: who.code, serial: who.serial });
+      const p = r.prefill || {};
+      const f = { cover: r.cover, match: !!p.match };
+      setFound(f);
+      setWho((w) => ({ ...w, token: r.token, serial: r.serial || w.serial, found: f,
+        company: w.company || (p.match ? p.company : ''), name: w.name || (p.match ? p.contact : ''), phone: w.phone || (p.match ? p.phone : '') }));
+      setStage('me');
+    } catch (x) {
+      if (x.fields?.serial || x.fields?.email) setStage('id');
+      setErrs(x.fields || { code: x.message });
+    } finally { setBusy(''); }
+  }
+  async function save(e) {
+    e.preventDefault(); setBusy('save');
+    try {
+      await api('POST', `/api/repair/profile${q}`, { name: who.name, phone: who.phone, company: who.company, problem: who.problem }, { headers: { 'X-Repair-Token': who.token } });
+      onStarted(who.token, who.serial);
+    } catch (x) {
+      if (x.status === 401 || x.status === 409) { setWho((w) => ({ ...w, token: '', code: '' })); setStage('id'); setMsg(x.message); }
+      else setErrs(x.fields || { name: x.message });
+    } finally { setBusy(''); }
   }
   const F = ({ k, label, hint, children }) => (
     <label className="rp-field"><span>{label}{hint && <small> {hint}</small>}</span>{children}{errs[k] && <em className="err-text" role="alert">{errs[k]}</em>}</label>);
-  return (
-    <form onSubmit={start} noValidate>
-      <h1>Your details</h1>
-      <p className="muted small">We only need these to send you updates about this repair.</p>
+  if (stage === 'id') return (
+    <form onSubmit={sendCode} noValidate>
+      <h1>Printer serial number</h1>
+      <p className="muted small">Start with the serial number on the printer label (back or bottom). Sending more than one printer? Add the others in the next step.</p>
       <input type="text" name="website" value={who.website} onChange={set('website')} tabIndex={-1} autoComplete="off" className="hp" aria-hidden="true" />
-      {F({ k: 'name', label: 'Your name', children: <input value={who.name} onChange={set('name')} autoComplete="name" required /> })}
-      {F({ k: 'email', label: 'Email', children: (
-        <div className="row tight"><input type="email" value={who.email} onChange={set('email')} autoComplete="email" required style={{ flex: 1 }} />
-          <button type="button" className="btn ghost" disabled={!!busy || !who.email} onClick={sendCode}>{busy === 'code' ? 'Sending…' : sent ? 'Send again' : 'Send code'}</button></div>) })}
-      {msg && <p className="small ok-text" role="status">{msg}</p>}
-      {F({ k: 'code', label: '6-digit code from the email', children: <input inputMode="numeric" maxLength={6} value={who.code} onChange={set('code')} autoComplete="one-time-code" style={{ maxWidth: 160, letterSpacing: '0.3em' }} /> })}
-      {F({ k: 'phone', label: 'Mobile', children: <input type="tel" value={who.phone} onChange={set('phone')} autoComplete="tel" required /> })}
-      {F({ k: 'company', label: 'Company', hint: '(optional · any spelling is fine)', children: <input value={who.company} onChange={set('company')} autoComplete="organization" /> })}
-      {F({ k: 'problem', label: 'What is wrong?', hint: '(optional)', children: <textarea rows={2} value={who.problem} onChange={set('problem')} placeholder="White lines on labels, not printing, error light …" /> })}
-      <button className="btn rp-go" disabled={!!busy}>{busy === 'start' ? 'Checking…' : 'Continue'}</button>
+      {F({ k: 'serial', label: 'Serial number', children: <input value={who.serial} onChange={(e) => { setWho({ ...who, serial: e.target.value.toUpperCase() }); setErrs({ ...errs, serial: '' }); }} autoCapitalize="characters" spellCheck={false} className="mono" placeholder="e.g. TEBT25301453" required /> })}
+      {F({ k: 'email', label: 'Your email', hint: '(we send a code to confirm it)', children: <input type="email" value={who.email} onChange={set('email')} autoComplete="email" required /> })}
+      {msg && <p className="small warn-text" role="status">{msg}</p>}
+      <button className="btn rp-go" disabled={!!busy || !who.serial || !who.email}>{busy ? 'Sending code…' : 'Send code'}</button>
       <p className="muted small" style={{ marginTop: 10 }}><Icon name="lock" size={14} /> Your photos and details are used only for this repair. <a href="/privacy">Privacy</a></p>
+    </form>
+  );
+  if (stage === 'code') return (
+    <form onSubmit={verify} noValidate>
+      <h1>Enter the code</h1>
+      {msg && <p className="small ok-text" role="status">{msg}</p>}
+      <p className="small">Serial <b className="mono">{who.serial}</b> · {who.email} <button type="button" className="linkbtn" onClick={() => { setStage('id'); setMsg(''); }}>Change</button></p>
+      {F({ k: 'code', label: '6-digit code from the email', children: <input inputMode="numeric" maxLength={6} value={who.code} onChange={set('code')} autoComplete="one-time-code" autoFocus style={{ maxWidth: 160, letterSpacing: '0.3em' }} /> })}
+      <div className="row tight">
+        <button className="btn rp-go" disabled={!!busy || who.code.length !== 6}>{busy === 'verify' ? 'Checking…' : 'Verify'}</button>
+        <button type="button" className="btn ghost" disabled={!!busy} onClick={sendCode}>{busy === 'code' ? 'Sending…' : 'Send again'}</button>
+      </div>
+    </form>
+  );
+  const pill = found?.cover?.kind;
+  return (
+    <form onSubmit={save} noValidate>
+      <h1>Your details</h1>
+      <p className="small">Serial <b className="mono">{who.serial}</b>{' '}
+        {pill && <span className={`pill ${pill === 'covered' || pill === 'warranty' ? 'ok' : pill === 'ended' ? 'warn' : ''}`}>{found.cover.text}</span>}</p>
+      {found?.match && <p className="small ok-text" role="status"><Icon name="check" size={14} /> We found your company in our records and filled in your details. Change anything that is not right.</p>}
+      {F({ k: 'company', label: 'Company', hint: found?.match ? '' : '(optional · any spelling is fine)', children: <input value={who.company} onChange={set('company')} autoComplete="organization" /> })}
+      {F({ k: 'name', label: 'Your name', children: <input value={who.name} onChange={set('name')} autoComplete="name" required /> })}
+      {F({ k: 'phone', label: 'Mobile', children: <input type="tel" value={who.phone} onChange={set('phone')} autoComplete="tel" required /> })}
+      {F({ k: 'problem', label: 'What is wrong?', hint: '(optional)', children: <textarea rows={2} value={who.problem} onChange={set('problem')} placeholder="White lines on labels, not printing, error light …" /> })}
+      <button className="btn rp-go" disabled={!!busy}>{busy === 'save' ? 'Saving…' : 'Continue to photos'}</button>
     </form>
   );
 }
@@ -148,8 +197,11 @@ function Photos({ q, token, printers, setPrinters, onRead, onRestart }) {
           const photos = await zipPhotos(f);
           if (!photos.length) throw new Error(`${f.name} has no photos (JPG or PNG) inside`);
           const sn = snFromName(f.name);
-          next.push({ key: `z${Date.now()}${next.length}`, label: f.name, nameSerial: looksLikeSerial(sn) ? sn : '', files: photos });
-          cur = next.length - 1;
+          const zs = looksLikeSerial(sn) ? sn : '';
+          // The first card (serial typed at the start) is still empty: the ZIP fills it.
+          const empty = next.findIndex((p) => !p.files.length && (!p.nameSerial || !zs || p.nameSerial === zs));
+          if (empty >= 0) { next[empty] = { ...next[empty], label: f.name, nameSerial: zs || next[empty].nameSerial, files: photos }; cur = empty; }
+          else { next.push({ key: `z${Date.now()}${next.length}`, label: f.name, nameSerial: zs, files: photos }); cur = next.length - 1; }
         } else if (IMG.test(f.name) || /^image\//.test(f.type)) {
           if (cur < 0) { next.push({ key: `p${Date.now()}`, label: 'Printer 1', nameSerial: '', files: [] }); cur = next.length - 1; }
           if (next[cur].files.length >= 40) throw new Error('At most 40 photos for one printer');

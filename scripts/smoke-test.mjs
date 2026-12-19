@@ -1481,6 +1481,29 @@ console.log('Customer repair page');
   const H = { 'X-Repair-Token': tok };
   r = await pub('POST', '/api/repair/start', { email: 'buyer@cust.example', code, name: 'Rakesh', phone: '9876543210' });
   ok(r.status === 422, 'a code works once');
+  // Serial-first flow: serial + email -> code -> printer checked; company filled only for that customer's email
+  r = await owner('POST', '/api/masters/customers', { name: 'Import Test Co', city: 'Noida', email: 'stores@importtest.example', contact_name: 'Meena', phone: '9811122233' });
+  ok(r.status === 200 || r.status === 201, 'customer with email for the prefill test', JSON.stringify(r.data).slice(0, 200));
+  await new Promise((res) => setTimeout(res, 61000));
+  r = await pub('POST', '/api/repair/code', { serial: 'x', email: 'other@gmail.com' });
+  ok(r.status === 422 && r.data.fields?.serial, 'serial needed before the code');
+  r = await pub('POST', '/api/repair/code', { serial: 'CPIMP0001', email: 'other@gmail.com' });
+  const c2 = r.data.devCode;
+  r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: 'other@gmail.com', code: c2 });
+  ok(r.status === 200 && r.data.token && r.data.cover?.kind === 'covered' && r.data.prefill?.found && !r.data.prefill.match && !JSON.stringify(r.data).includes('Import Test'),
+    'someone else\'s email: printer found, company not shown', JSON.stringify(r.data));
+  const t2 = r.data.token;
+  r = await pub('POST', '/api/repair/submit', { items: [{ group: 'g', serial: 'CPIMP0001' }] }, { headers: { 'X-Repair-Token': t2 } });
+  ok(r.status === 422 && /name and mobile/.test(r.data.fields?.items || ''), 'name and mobile needed before sending');
+  r = await pub('POST', '/api/repair/profile', { name: 'Om', phone: '12' }, { headers: { 'X-Repair-Token': t2 } });
+  ok(r.status === 422 && r.data.fields?.phone, 'profile checks the mobile');
+  r = await pub('POST', '/api/repair/profile', { name: 'Om', phone: '9876500000', company: 'Om Traders' }, { headers: { 'X-Repair-Token': t2 } });
+  ok(r.status === 200, 'profile saved');
+  r = await pub('POST', '/api/repair/code', { serial: 'CPIMP0001', email: 'raj@importtest.example' });
+  const c3 = r.data.devCode;
+  r = await pub('POST', '/api/repair/start', { serial: 'cpimp0001', email: 'raj@importtest.example', code: c3 });
+  ok(r.status === 200 && r.data.prefill?.match && r.data.prefill.company === 'Import Test Co' && r.data.prefill.phone === '9811122233' && r.data.serial === 'CPIMP0001',
+    'customer\'s own company domain: company details filled', JSON.stringify(r.data));
   // Upload: one ZIP (group z1, named with a serial) with the config page; loose photos (group p1) with the label
   r = await pub('POST', '/api/repair/photo', JPEG, { headers: { ...H, 'X-Group': 'z1', 'X-File-Name': 'rcfg.jpg', 'Content-Type': 'image/jpeg' } });
   ok(r.status === 200 && r.data.id, 'photo uploaded', JSON.stringify(r.data));

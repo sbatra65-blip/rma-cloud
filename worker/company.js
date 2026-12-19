@@ -448,7 +448,7 @@ export class Company extends DurableObject {
 
   // Public calls (no login): the customer status page. The Worker validates the token and rate-limits first.
   async publicCall(method, args = {}) {
-    const REPAIR = ['repairSeed', 'repairInfo', 'repairCodeMake', 'repairStart', 'repairFilePut', 'repairGroupFiles', 'repairGroupSave', 'repairCheck', 'repairSubmit'];
+    const REPAIR = ['repairSeed', 'repairProfile', 'repairInfo', 'repairCodeMake', 'repairStart', 'repairFilePut', 'repairGroupFiles', 'repairGroupSave', 'repairCheck', 'repairSubmit'];
     if (!['trackView', 'trackLookup', 'getLogo', ...REPAIR].includes(method)) return { error: { status: 400, message: 'Unknown action' } };
     try {
       return { data: await this[method](args) };

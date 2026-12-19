@@ -38,6 +38,9 @@ export function partFromWords(t) {
   return 'Other';
 }
 
+const PUBLIC_MAIL = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.in', 'yahoo.in', 'hotmail.com', 'outlook.com', 'live.com', 'msn.com',
+  'rediffmail.com', 'rediff.com', 'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com', 'zoho.com', 'zohomail.in', 'ymail.com', 'mail.com', 'gmx.com']);
+
 export function migrateRepair(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS repair_codes (email TEXT PRIMARY KEY, hash TEXT NOT NULL, expires INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0,
     sent_at INTEGER NOT NULL, sends TEXT)`);
@@ -51,6 +54,8 @@ export function migrateRepair(sql) {
     phone TEXT, company TEXT, problem TEXT, printers INTEGER, serials TEXT)`);
   const cols = sql.exec('PRAGMA table_info(rma_drafts)').toArray().map((c) => c.name);
   if (cols.length) {
+    const sc = sql.exec('PRAGMA table_info(repair_sessions)').toArray().map((c) => c.name);
+    if (!sc.includes('serial')) sql.exec('ALTER TABLE repair_sessions ADD COLUMN serial TEXT');
     for (const c of ['rq_ref', 'rq_name', 'rq_email', 'rq_phone', 'rq_company', 'rq_problem', 'rq_cover', 'rq_flags', 'rq_fee', 'rq_utr']) {
       if (!cols.includes(c)) sql.exec(`ALTER TABLE rma_drafts ADD COLUMN ${c} TEXT`);
     }
@@ -121,11 +126,14 @@ export const repairMethods = {
     const open = this.repairOpen();
     return { open, ...(open && c.fee > 0 && c.upi ? { fee: c.fee, gst: c.gst, upi: c.upi, payee: c.payee, bank: c.bank, feeNote: c.feeNote } : {}) };
   },
-  async repairCodeMake({ email }) {
+  async repairCodeMake({ email, serial }) {
     if (!this.repairOpen()) throw err(403, 'This page is not available.');
     migrateRepair(this.sql);
     const e = String(email || '').trim().toLowerCase();
-    if (!EMAIL_RE.test(e) || e.length > 200) throw new ValidationError({ email: 'Enter a valid email address' });
+    const errors = {};
+    if (serial !== undefined && snNorm(serial).length < 5) errors.serial = 'Type the serial number from the printer label';
+    if (!EMAIL_RE.test(e) || e.length > 200) errors.email = 'Enter a valid email address';
+    if (Object.keys(errors).length) throw new ValidationError(errors);
     const now = Date.now();
     const row = this.one('SELECT * FROM repair_codes WHERE email = ?', e);
     const sends = (() => { try { return JSON.parse(row?.sends || '[]').filter((t) => now - t < HOUR); } catch { return []; } })();
@@ -136,14 +144,18 @@ export const repairMethods = {
     this.sql.exec('INSERT OR REPLACE INTO repair_codes (email, hash, expires, tries, sent_at, sends) VALUES (?, ?, ?, 0, ?, ?)', e, await sha(`${e}:${code}`), now + 15 * MIN, now, JSON.stringify(sends));
     return { code, email: e };
   },
-  async repairStart({ email, code, name, phone, company, problem }) {
+  // Serial first: the code check can come before the name and mobile (sent later with repairProfile).
+  async repairStart({ email, code, name, phone, company, problem, serial }) {
     if (!this.repairOpen()) throw err(403, 'This page is not available.');
     migrateRepair(this.sql);
     const e = String(email || '').trim().toLowerCase();
     const errors = {};
+    const later = serial !== undefined; // new flow: details after the code
     if (!EMAIL_RE.test(e)) errors.email = 'Enter a valid email address';
-    const nm = String(name || '').trim().slice(0, 80); if (!nm) errors.name = 'Enter your name';
-    const ph = String(phone || '').replace(/[^\d+]/g, ''); if (ph.replace(/\D/g, '').length < 10) errors.phone = 'Enter your mobile number';
+    const nm = String(name || '').trim().slice(0, 80); if (!nm && !later) errors.name = 'Enter your name';
+    const ph = String(phone || '').replace(/[^\d+]/g, ''); if (ph.replace(/\D/g, '').length < 10 && !later) errors.phone = 'Enter your mobile number';
+    const sn = String(serial || '').trim().toUpperCase().replace(/\s+/g, '').slice(0, 60);
+    if (later && snNorm(sn).length < 5) errors.serial = 'Type the serial number from the printer label';
     if (!/^\d{6}$/.test(String(code || '').trim())) errors.code = 'Enter the 6-digit code from the email';
     if (Object.keys(errors).length) throw new ValidationError(errors);
     const row = this.one('SELECT * FROM repair_codes WHERE email = ?', e);
@@ -156,10 +168,41 @@ export const repairMethods = {
     this.sql.exec('DELETE FROM repair_codes WHERE email = ?', e);
     const token = randomToken();
     const now = Date.now();
-    this.sql.exec('INSERT INTO repair_sessions (token_hash, email, name, phone, company, problem, created_at, expires) VALUES (?,?,?,?,?,?,?,?)',
-      await sha(token), e, nm, ph.slice(0, 20), String(company || '').trim().slice(0, 120) || null, String(problem || '').trim().slice(0, 500) || null, now, now + SESSION_MS);
+    this.sql.exec('INSERT INTO repair_sessions (token_hash, email, name, phone, company, problem, created_at, expires, serial) VALUES (?,?,?,?,?,?,?,?,?)',
+      await sha(token), e, nm || null, ph.slice(0, 20) || null, String(company || '').trim().slice(0, 120) || null, String(problem || '').trim().slice(0, 500) || null, now, now + SESSION_MS, sn || null);
     this.sql.exec('DELETE FROM repair_sessions WHERE expires < ?', now - DAY);
-    return { token, expiresIn: SESSION_MS };
+    if (!later) return { token, expiresIn: SESSION_MS };
+    return { token, expiresIn: SESSION_MS, serial: sn, cover: this.repairCover(sn), prefill: this.repairPrefill(sn, e) };
+  },
+  // Company details for a printer found in our records - only when the verified email belongs to that customer
+  // (same address, or same company domain), so typing someone else's serial never shows who bought it.
+  repairPrefill(serial, email) {
+    const n = snNorm(serial);
+    let name = null;
+    const { device } = this.cpFindSerial(null, { sn: serial, loose: false });
+    if (device?.customer_name) name = device.customer_name;
+    if (!name && this.one("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'sales_serials'")) {
+      name = this.one('SELECT customer_name FROM sales_serials WHERE serial_norm = ?', n)?.customer_name || null;
+    }
+    if (!name) return { found: !!device, match: false };
+    const cust = this.one("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'customers'")
+      ? this.one('SELECT * FROM customers WHERE name = ? COLLATE NOCASE', name) : null;
+    const mails = String(cust?.email || '').toLowerCase().split(/[,;\s]+/).filter((x) => EMAIL_RE.test(x));
+    const dom = (x) => x.split('@')[1] || '';
+    const ed = dom(email);
+    const ok = mails.includes(email) || (ed && !PUBLIC_MAIL.has(ed) && mails.some((m) => dom(m) === ed));
+    if (!ok) return { found: true, match: false };
+    return { found: true, match: true, company: cust.name, contact: cust.contact_name || '', phone: cust.phone || '', city: cust.city || '' };
+  },
+  async repairProfile({ token, name, phone, company, problem }) {
+    const s = await this.repairSession(token);
+    const errors = {};
+    const nm = String(name || '').trim().slice(0, 80); if (!nm) errors.name = 'Enter your name';
+    const ph = String(phone || '').replace(/[^\d+]/g, ''); if (ph.replace(/\D/g, '').length < 10) errors.phone = 'Enter your mobile number';
+    if (Object.keys(errors).length) throw new ValidationError(errors);
+    this.sql.exec('UPDATE repair_sessions SET name = ?, phone = ?, company = ?, problem = ? WHERE token_hash = ?', nm, ph.slice(0, 20),
+      String(company || '').trim().slice(0, 120) || null, String(problem || '').trim().slice(0, 500) || null, s.token_hash);
+    return { ok: true };
   },
   async repairSession(token) {
     if (!this.repairOpen()) throw err(403, 'This page is not available.');
@@ -223,6 +266,7 @@ export const repairMethods = {
   // Send: one draft per printer (photos move onto the draft), a request number, and what the emails need.
   async repairSubmit({ token, items, payment = {} }) {
     const s = await this.repairSession(token);
+    if (!s.name || String(s.phone || '').replace(/\D/g, '').length < 10) throw new ValidationError({ items: 'Go back and add your name and mobile number' });
     this.draftsReady(); migrateRepair(this.sql);
     if (!Array.isArray(items) || !items.length) throw new ValidationError({ items: 'Add at least one printer' });
     if (items.length > REPAIR_MAX_GROUPS) throw new ValidationError({ items: `At most ${REPAIR_MAX_GROUPS} printers in one request` });

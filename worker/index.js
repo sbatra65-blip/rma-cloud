@@ -1908,7 +1908,7 @@ async function repairRoute(request, env, ctx, url, path, method, client) {
     await dcall(env, 'trackLimit', { ip: `repair-code:${client.ip}`, max: 12 });
     const b = await body(request);
     if (b.website) return json({ ok: true }); // bots fill the hidden field
-    const r = await repairPC(env, co.id, 'repairCodeMake', { email: b.email });
+    const r = await repairPC(env, co.id, 'repairCodeMake', { email: b.email, ...(b.serial !== undefined ? { serial: b.serial } : {}) });
     const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222"><p>Your code to send printers for repair to ${htmlEsc(co.name)}:</p>
 <p style="font-size:28px;letter-spacing:6px;font-weight:bold">${r.code}</p><p>It works for 15 minutes. If you did not ask for it, ignore this email.</p></div>`;
     const sent = await companyMail(env, co.id, { to: r.email, subject: `${r.code} is your code – ${co.name} repair request`, html }, { companyName: co.name });
@@ -1920,7 +1920,12 @@ async function repairRoute(request, env, ctx, url, path, method, client) {
   if (path === '/api/repair/start' && method === 'POST') {
     await dcall(env, 'trackLimit', { ip: `repair-start:${client.ip}`, max: 30 });
     const b = await body(request);
-    return json(await repairPC(env, co.id, 'repairStart', { email: b.email, code: b.code, name: b.name, phone: b.phone, company: b.company, problem: b.problem }));
+    return json(await repairPC(env, co.id, 'repairStart', { email: b.email, code: b.code, name: b.name, phone: b.phone, company: b.company, problem: b.problem,
+      ...(b.serial !== undefined ? { serial: b.serial } : {}) }));
+  }
+  if (path === '/api/repair/profile' && method === 'POST') {
+    const b = await body(request);
+    return json(await repairPC(env, co.id, 'repairProfile', { token: request.headers.get('X-Repair-Token') || '', name: b.name, phone: b.phone, company: b.company, problem: b.problem }));
   }
   const token = String(request.headers.get('X-Repair-Token') || '').slice(0, 64);
   if (path === '/api/repair/photo' && method === 'POST') {
