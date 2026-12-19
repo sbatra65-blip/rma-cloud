@@ -1517,6 +1517,13 @@ console.log('Customer repair page');
     'no code: printer found, company filled, contact phone kept private', JSON.stringify(r.data));
   r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: '' });
   ok(r.status === 200 && r.data.token, 'no code: email optional', JSON.stringify(r.data).slice(0, 200));
+  for (const bad of ['<script>alert(1)</script>', "AB12'; DROP TABLE rma;--", 'ABC"><img src=x onerror=1>', '../../etc/passwd', 'A'.repeat(60)]) {
+    r = await pub('POST', '/api/repair/start', { serial: bad, email: '' });
+    ok(r.status === 422 && r.data.fields?.serial, `serial with code refused: ${bad.slice(0, 20)}`);
+  }
+  r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: '', company: '<b>x</b>' });
+  r = await pub('POST', '/api/repair/profile', { name: 'Om <script>', phone: '9876500000', company: '<img src=x>Acme' }, { headers: { 'X-Repair-Token': r.data.token } });
+  ok(r.status === 200, 'profile with angle brackets saved (brackets stripped)');
   r = await pub('POST', '/api/repair/start', { serial: 'CPIMP0001', email: 'bad@' });
   ok(r.status === 422 && r.data.fields?.email, 'a typed email must look right');
   r = await owner('GET', '/api/settings/repair');

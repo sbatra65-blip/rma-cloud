@@ -11,6 +11,12 @@ import { DRAFT_MAX_PHOTOS } from './drafts.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 const MIN = 60000; const HOUR = 60 * MIN; const DAY = 24 * HOUR;
+// Serial numbers: letters, digits and - / . only (4-40 long). Anything else (scripts, HTML, quotes, SQL) is refused.
+const SERIAL_RE = /^[A-Z0-9][A-Z0-9\-\/.]{3,39}$/;
+const cleanSerialIn = (s) => String(s || '').trim().toUpperCase().replace(/\s+/g, '');
+const serialOk = (s) => SERIAL_RE.test(cleanSerialIn(s));
+// Free text from the public page: no control characters or angle brackets, trimmed and capped.
+const plain = (s, n) => String(s || '').replace(/[\u0000-\u0008\u000B-\u001F\u007F<>]/g, '').trim().slice(0, n);
 const snNorm = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 export const REPAIR_MAX_GROUPS = 50; // printers per request
@@ -132,7 +138,7 @@ export const repairMethods = {
     migrateRepair(this.sql);
     const e = String(email || '').trim().toLowerCase();
     const errors = {};
-    if (serial !== undefined && snNorm(serial).length < 5) errors.serial = 'Type the serial number from the printer label';
+    if (serial !== undefined && !serialOk(serial)) errors.serial = 'Type the serial number from the printer label (letters and numbers only)';
     if (!EMAIL_RE.test(e) || e.length > 200) errors.email = 'Enter a valid email address';
     if (Object.keys(errors).length) throw new ValidationError(errors);
     const now = Date.now();
@@ -155,10 +161,10 @@ export const repairMethods = {
     // Email optional when no code is asked for (serial-first flow); if typed, it must look right.
     const emailOptional = later && !this.repairCfg().verify;
     if (!(emailOptional && !e) && !EMAIL_RE.test(e)) errors.email = 'Enter a valid email address';
-    const nm = String(name || '').trim().slice(0, 80); if (!nm && !later) errors.name = 'Enter your name';
+    const nm = plain(name, 80); if (!nm && !later) errors.name = 'Enter your name';
     const ph = String(phone || '').replace(/[^\d+]/g, ''); if (ph.replace(/\D/g, '').length < 10 && !later) errors.phone = 'Enter your mobile number';
-    const sn = String(serial || '').trim().toUpperCase().replace(/\s+/g, '').slice(0, 60);
-    if (later && snNorm(sn).length < 5) errors.serial = 'Type the serial number from the printer label';
+    const sn = later ? cleanSerialIn(serial) : '';
+    if (later && !serialOk(sn)) errors.serial = 'Type the serial number from the printer label (letters and numbers only)';
     // Email code only when the Admin asks for it (Automations → Customer repair page); off by default.
     const needCode = this.repairCfg().verify || !later;
     if (needCode && !/^\d{6}$/.test(String(code || '').trim())) errors.code = 'Enter the 6-digit code from the email';
@@ -176,7 +182,7 @@ export const repairMethods = {
     const token = randomToken();
     const now = Date.now();
     this.sql.exec('INSERT INTO repair_sessions (token_hash, email, name, phone, company, problem, created_at, expires, serial) VALUES (?,?,?,?,?,?,?,?,?)',
-      await sha(token), e, nm || null, ph.slice(0, 20) || null, String(company || '').trim().slice(0, 120) || null, String(problem || '').trim().slice(0, 500) || null, now, now + SESSION_MS, sn || null);
+      await sha(token), e, nm || null, ph.slice(0, 20) || null, plain(company, 120) || null, plain(problem, 500) || null, now, now + SESSION_MS, sn || null);
     this.sql.exec('DELETE FROM repair_sessions WHERE expires < ?', now - DAY);
     if (!later) return { token, expiresIn: SESSION_MS };
     return { token, expiresIn: SESSION_MS, serial: sn, cover: this.repairCover(sn), prefill: this.repairPrefill(sn, e) };
@@ -206,11 +212,11 @@ export const repairMethods = {
   async repairProfile({ token, name, phone, company, problem }) {
     const s = await this.repairSession(token);
     const errors = {};
-    const nm = String(name || '').trim().slice(0, 80); if (!nm) errors.name = 'Enter your name';
+    const nm = plain(name, 80); if (!nm) errors.name = 'Enter your name';
     const ph = String(phone || '').replace(/[^\d+]/g, ''); if (ph.replace(/\D/g, '').length < 10) errors.phone = 'Enter your mobile number';
     if (Object.keys(errors).length) throw new ValidationError(errors);
     this.sql.exec('UPDATE repair_sessions SET name = ?, phone = ?, company = ?, problem = ? WHERE token_hash = ?', nm, ph.slice(0, 20),
-      String(company || '').trim().slice(0, 120) || null, String(problem || '').trim().slice(0, 500) || null, s.token_hash);
+      plain(company, 120) || null, plain(problem, 500) || null, s.token_hash);
     return { ok: true };
   },
   async repairSession(token) {
@@ -233,7 +239,7 @@ export const repairMethods = {
     if (inGroup >= DRAFT_MAX_PHOTOS) throw new ValidationError({ file: `At most ${DRAFT_MAX_PHOTOS} photos for one printer` });
     const id = r2Id || crypto.randomUUID();
     this.sql.exec('INSERT INTO repair_files (id, token_hash, grp, name, mime, size, store, seq, added_at) VALUES (?,?,?,?,?,?,?,?,?)',
-      id, s.token_hash, grp, String(name || 'photo.jpg').slice(0, 120), mime, size, r2Id ? 'r2' : 'db', inGroup + 1, Date.now());
+      id, s.token_hash, grp, (plain(name, 120) || 'photo.jpg'), mime, size, r2Id ? 'r2' : 'db', inGroup + 1, Date.now());
     if (!r2Id && bytes) this.storeBytes(id, bytes);
     return { id };
   },
@@ -270,6 +276,7 @@ export const repairMethods = {
   },
   async repairCheck({ token, serial }) {
     await this.repairSession(token);
+    if (!serialOk(serial)) return { kind: 'unknown', text: 'Letters and numbers only' };
     return this.repairCover(serial);
   },
   // Send: one draft per printer (photos move onto the draft), a request number, and what the emails need.
@@ -281,8 +288,8 @@ export const repairMethods = {
     if (items.length > REPAIR_MAX_GROUPS) throw new ValidationError({ items: `At most ${REPAIR_MAX_GROUPS} printers in one request` });
     const seen = new Set();
     const clean = items.map((it, i) => {
-      const sn = String(it?.serial || '').trim().toUpperCase().replace(/\s+/g, '').slice(0, 60);
-      if (snNorm(sn).length < 5) throw new ValidationError({ items: `Printer ${i + 1}: type the serial number` });
+      const sn = cleanSerialIn(it?.serial);
+      if (!serialOk(sn)) throw new ValidationError({ items: `Printer ${i + 1}: type the serial number (letters and numbers only)` });
       if (seen.has(snNorm(sn))) throw new ValidationError({ items: `Serial ${sn} is in the list twice` });
       seen.add(snNorm(sn));
       return { sn, group: String(it?.group || '').slice(0, 60) };

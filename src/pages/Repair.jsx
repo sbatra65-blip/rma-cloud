@@ -148,7 +148,7 @@ function Details({ q, verify, who, setWho, onStarted }) {
       <h1>Printer serial number</h1>
       <p className="muted small">Start with the serial number on the printer label (back or bottom). Sending more than one printer? Add the others in the next step.</p>
       <input type="text" name="website" value={who.website} onChange={set('website')} tabIndex={-1} autoComplete="off" className="hp" aria-hidden="true" />
-      {F({ k: 'serial', label: 'Serial number', children: <input value={who.serial} onChange={(e) => { setWho({ ...who, serial: e.target.value.toUpperCase() }); setErrs({ ...errs, serial: '' }); }} autoCapitalize="characters" spellCheck={false} className="mono" placeholder="e.g. TEBT25301453" required /> })}
+      {F({ k: 'serial', label: 'Serial number', children: <input value={who.serial} onChange={(e) => { setWho({ ...who, serial: e.target.value.toUpperCase().replace(/[^A-Z0-9\-/.]/g, '').slice(0, 40) }); setErrs({ ...errs, serial: '' }); }} autoCapitalize="characters" spellCheck={false} className="mono" placeholder="e.g. TEBT25301453" maxLength={40} pattern="[A-Za-z0-9\-/.]{4,40}" inputMode="text" required /> })}
       {F({ k: 'email', label: 'Your email', hint: verify ? '(we send a code to confirm it)' : '(optional · for updates on this repair)', children: <input type="email" value={who.email} onChange={set('email')} autoComplete="email" required={verify} /> })}
       {msg && <p className="small warn-text" role="status">{msg}</p>}
       <button className="btn rp-go" disabled={!!busy || !who.serial || (verify && !who.email)}>{verify ? (busy ? 'Sending code…' : 'Send code') : (busy ? 'Checking…' : 'Continue')}</button>
@@ -308,7 +308,7 @@ function Check({ q, token, pay, printers, setPrinters, onBack, onSent }) {
             <div key={p.key} className="rp-check">
               <div className="small muted">{p.label} · {r.photos ?? p.files.length} photo{(r.photos ?? p.files.length) === 1 ? '' : 's'}{r.model ? ` · ${r.model}` : ''}</div>
               <label className="rp-field"><span>Serial number</span>
-                <input className="mono" value={p.serial} onChange={(e) => upd(i, { serial: e.target.value.toUpperCase() })} onBlur={(e) => recheck(i, e.target.value.trim())} placeholder="Type the serial from the label" /></label>
+                <input className="mono" value={p.serial} onChange={(e) => upd(i, { serial: e.target.value.toUpperCase().replace(/[^A-Z0-9\-/.]/g, '').slice(0, 40) })} maxLength={40} onBlur={(e) => recheck(i, e.target.value.trim())} placeholder="Type the serial from the label" /></label>
               {differ && <p className="small warn-text">The ZIP is named <b>{r.nameSerial}</b> but the label reads <b>{r.readSerial}</b>.
                 <button type="button" className="linkbtn" onClick={() => recheck(i, r.readSerial)}>Use {r.readSerial}</button></p>}
               {!r.readSerial && !r.nameSerial && <p className="small warn-text">We couldn't read the serial. Please type it from the label.</p>}
