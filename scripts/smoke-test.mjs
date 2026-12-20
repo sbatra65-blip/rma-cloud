@@ -1491,8 +1491,9 @@ console.log('Customer repair page');
   ok(r.status === 200 && r.data.on === true && r.data.notify.length === 2 && r.data.fee === 100 && r.data.gst === 18, 'Admin opens the repair page with a ₹100 + 18% GST fee', JSON.stringify(r.data));
   r = await pub('GET', '/api/repair/info');
   ok(r.data.open === true && r.data.companyName && r.data.fee === 100 && r.data.gst === 18 && r.data.upi === 'infinite.test@okbank' && /adjustable/.test(r.data.feeNote || ''), 'main screen /repair now open, fee and UPI ID shown', JSON.stringify(r.data));
+  ok(r.data.signInCard === true, 'sign-in card shown: company picked in the console');
   r = await pub('GET', '/api/repair/info?c=inf');
-  ok(r.data.open === true, '/repair/inf open too');
+  ok(r.data.open === true && !r.data.signInCard, '/repair/inf open too, no sign-in card for a direct link');
   r = await pub('GET', '/api/repair/info?c=scp');
   ok(r.data.open === false, 'a company without the add-on stays closed');
   // Email code
@@ -1575,6 +1576,7 @@ console.log('Customer repair page');
   r2 = await owner('PUT', '/api/settings/repair', { ...r.data, siteOnly: true, siteUrl: 'https://www.infinitesolutions.co.in/pages/rma', sites: 'https://www.buytscprinters.com/x, bad host' });
   ok(r2.status === 200 && r2.data.sites === 'buytscprinters.com', 'website-first saved', JSON.stringify(r2.data).slice(0, 300));
   r2 = await pub('GET', '/api/repair/info');
+  ok(r2.data.signInCard === false, 'website-first hides the sign-in card');
   ok(r2.data.siteOnly && r2.data.siteUrl.endsWith('/pages/rma') && r2.data.sites.includes('infinitesolutions.co.in') && r2.data.sites.includes('buytscprinters.com'), 'page told where to send direct visitors', JSON.stringify(r2.data));
   r2 = await owner('PUT', '/api/settings/repair', { ...r.data, siteOnly: false, video: 'https://evil.example/watch?v=zpc7qSTh2zE' });
   ok(r2.status === 422 && r2.data.fields?.video, 'video must be a YouTube link');

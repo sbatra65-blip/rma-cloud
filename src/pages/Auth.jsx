@@ -615,7 +615,7 @@ function Reset({ token, onDone, toForgot }) {
 function RepairCard() {
   const [info, setInfo] = useState(null);
   useEffect(() => { get('/api/repair/info').then(setInfo).catch(() => {}); }, []);
-  if (!info?.open) return null;
+  if (!info?.open || !info.signInCard) return null; // only when picked in the console, and not with "start from my website"
   return (
     <a className="repair-cta" href="/repair">
       <span className="rc-icon" aria-hidden="true"><Icon name="printer" size={22} /></span>

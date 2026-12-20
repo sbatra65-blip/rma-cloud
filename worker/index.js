@@ -1913,7 +1913,7 @@ async function repairRoute(request, env, ctx, url, path, method, client) {
     await dcall(env, 'trackLimit', { ip: `repair:${client.ip}`, max: 600 });
     if (!co) return json({ open: false });
     const i = await repairPC(env, co.id, 'repairInfo', {});
-    return json({ open: !!i.open, companyName: i.open ? co.name : null, slug: co.slug, verify: !!i.verify, video: i.video || '', siteOnly: !!i.siteOnly, siteUrl: i.siteUrl || '', sites: i.sites || [], fee: i.fee || 0, gst: i.gst ?? 18, upi: i.upi || '', payee: i.payee || co.name, bank: i.bank || '', feeNote: i.feeNote || '' }, 200, { 'Cache-Control': 'no-store' });
+    return json({ open: !!i.open, companyName: i.open ? co.name : null, slug: co.slug, signInCard: !!co.pinned && !i.siteOnly, verify: !!i.verify, video: i.video || '', siteOnly: !!i.siteOnly, siteUrl: i.siteUrl || '', sites: i.sites || [], fee: i.fee || 0, gst: i.gst ?? 18, upi: i.upi || '', payee: i.payee || co.name, bank: i.bank || '', feeNote: i.feeNote || '' }, 200, { 'Cache-Control': 'no-store' });
   }
   if (!co) return closed();
   if (path === '/api/repair/code' && method === 'POST') {

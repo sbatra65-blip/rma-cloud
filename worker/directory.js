@@ -1306,7 +1306,9 @@ export class Directory extends DurableObject {
     if (!s && !c && this.repairHome) c = this.one('SELECT * FROM companies WHERE upper(code) = ?', this.repairHome);
     if (!c || !c.active || !this.modulesOf(c).includes('repair')) return null;
     const home = !!this.repairHome && String(c.code).toUpperCase() === this.repairHome;
-    return { id: c.id, name: c.name, code: c.code, slug: s ? c.code.toLowerCase() : '', home };
+    // The sign-in screen card only for a company the console picked (Console → Sign-in page), never for the home fallback.
+    const pinned = !s && this.one("SELECT value FROM meta WHERE key = 'repair:main'")?.value === c.id;
+    return { id: c.id, name: c.name, code: c.code, slug: s ? c.code.toLowerCase() : '', home, pinned };
   }
   // Bank / UPI details shown to companies on the trial banner, read-only screen and locked login.
   consolePaymentGet() { return { payment: this.paymentInfo() || {}, trial: TRIAL }; }
