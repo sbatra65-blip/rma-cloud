@@ -148,6 +148,8 @@ python3 scripts/ui-check.py              # browser walk-through with screenshots
 ## Layout
 
 - `worker/index.js` — API routes, security headers, daily reminder job
+- `public/home.html` — public landing page, served at `/` to visitors without a session cookie (signed-in users get the app there).
+  `/robots.txt` and `/sitemap.xml` are made by the Worker from `APP_URL`. `public/landing.js` sends installed apps on to `/login`.
 - `worker/directory.js` — companies, logins, 2FA, sessions, invites, login log (one Durable Object)
 - `worker/company.js` — one Durable Object per company: RMAs, photos, masters, batches, import, settings, audit
 - `worker/default-template.xlsx` — built-in TSC RMA form
