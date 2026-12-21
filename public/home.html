@@ -81,6 +81,8 @@ ul.ticks li{padding-left:28px;position:relative;margin:8px 0;color:var(--text2)}
 ul.ticks li::before{content:"";position:absolute;left:4px;top:.45em;width:12px;height:7px;border-left:2.5px solid var(--ok);border-bottom:2.5px solid var(--ok);transform:rotate(-45deg)}
 .phones{display:flex;gap:16px;justify-content:center}
 .phones img{width:31%;border-radius:18px}
+.video{position:relative;aspect-ratio:16/9;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:var(--ink);max-width:860px}
+.video iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 details{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:0 0 10px}
 summary{font-weight:600;cursor:pointer}
 details p{color:var(--text2);margin:10px 0 0}
@@ -177,7 +179,16 @@ footer.foot nav{display:flex;gap:18px;flex-wrap:wrap}
   </div>
 </section>
 
-<section class="alt">
+<section id="video" class="alt">
+  <div class="wrap">
+    <h2>See it in action</h2>
+    <p class="sub">A short video: how to send a printer for repair, step by step.</p>
+    <div class="video"><iframe src="https://www.youtube-nocookie.com/embed/SL2fjsFjJL4?rel=0" title="How to send a printer for repair" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div>
+    <p class="fine">Can't see the video? <a href="https://youtu.be/SL2fjsFjJL4">Watch it on YouTube</a>.</p>
+  </div>
+</section>
+
+<section>
   <div class="wrap">
     <div class="two">
       <div>
@@ -217,7 +228,7 @@ footer.foot nav{display:flex;gap:18px;flex-wrap:wrap}
   </div>
 </section>
 
-<section id="privacy">
+<section id="privacy" class="alt">
   <div class="wrap">
     <h2>Private by design</h2>
     <p class="sub">Your company's data belongs to you. Each company's data is kept in its own separate database, and other companies using TrackMyRMA cannot see it.</p>
@@ -230,7 +241,7 @@ footer.foot nav{display:flex;gap:18px;flex-wrap:wrap}
   </div>
 </section>
 
-<section id="faq" class="alt">
+<section id="faq">
   <div class="wrap">
     <h2>Questions</h2>
     <details><summary>Who is TrackMyRMA for?</summary><p>Service centres and dealers who repair on behalf of an OEM and claim from them, for example printer service partners. It is not made for online shops handling customer returns.</p></details>
