@@ -1693,7 +1693,61 @@ async function serveStatic(request, env, url) {
   }
   // Console moved to its own hostname: send old bookmarks there instead of a bare "Not found".
   if (isConsolePath) return host ? Response.redirect(`https://${host}/console`, 302) : consolePage();
+  if (request.method === 'GET' || request.method === 'HEAD') {
+    const site = siteOrigin(env, url);
+    if (url.pathname === '/robots.txt') return textFile(robotsTxt(site), 'text/plain');
+    if (url.pathname === '/sitemap.xml') return textFile(sitemapXml(site), 'application/xml');
+    // Public landing page: "/" for anyone without a session cookie (search engines, new visitors).
+    // Signed-in users still get the app at "/". The landing page sends installed apps on to /login.
+    if (url.pathname === '/' && !readCookie(request)) return landingPage(request, env, url, site);
+    if (url.pathname === '/home' || url.pathname === '/home.html') return Response.redirect(new URL('/', url).toString(), 301);
+  }
   return env.ASSETS.fetch(request);
+}
+
+// Public address used in robots.txt, the sitemap and the landing page's canonical link.
+function siteOrigin(env, url) {
+  try { if (env.APP_URL) return new URL(env.APP_URL).origin; } catch { /* fall through */ }
+  return url.origin;
+}
+function textFile(body, type) {
+  return new Response(body, { headers: { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'public, max-age=3600', 'X-Content-Type-Options': 'nosniff' } });
+}
+function robotsTxt(site) {
+  return [
+    'User-agent: *',
+    'Allow: /',
+    // App internals and private links: nothing for search engines there.
+    'Disallow: /api/',
+    'Disallow: /console',
+    'Disallow: /t/',
+    'Disallow: /track',
+    'Disallow: /invite',
+    'Disallow: /setup',
+    'Disallow: /reset-password',
+    'Disallow: /forgot-password',
+    '',
+    `Sitemap: ${site}/sitemap.xml`,
+    '',
+  ].join('\n');
+}
+function sitemapXml(site) {
+  const pages = [['/', '1.0'], ['/help', '0.7'], ['/signup', '0.5'], ['/privacy', '0.3'], ['/terms', '0.3']];
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+    + pages.map(([p, pr]) => `  <url><loc>${site}${p}</loc><priority>${pr}</priority></url>`).join('\n')
+    + '\n</urlset>\n';
+}
+async function landingPage(request, env, url, site) {
+  const res = await env.ASSETS.fetch(new Request(new URL('/home', url), { headers: request.headers }));
+  if (!res.ok) return env.ASSETS.fetch(request);
+  const html = (await res.text()).replaceAll('{{SITE}}', site);
+  const headers = new Headers(res.headers);
+  headers.delete('Content-Length');
+  headers.delete('ETag');
+  // Vary on Cookie: signed-in users get the app at the same address.
+  headers.set('Vary', 'Cookie');
+  headers.set('Cache-Control', 'no-cache');
+  return new Response(request.method === 'HEAD' ? null : html, { status: 200, headers });
 }
 
 function consoleUrlOf(env, appUrl) {

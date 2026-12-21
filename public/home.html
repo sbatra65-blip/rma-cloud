@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrackMyRMA – RMA software for service centres and OEM warranty claims</title>
+<meta name="description" content="TrackMyRMA tracks every faulty part from your customer to the OEM and back. It fills the OEM's RMA form with photos, runs monthly OEM batches, tracks care packs and shows customers a live status page. Made in India. 30-day free trial.">
+<link rel="canonical" href="{{SITE}}/">
+<meta name="robots" content="index, follow">
+<meta name="theme-color" content="#1e1b4b">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="TrackMyRMA">
+<meta property="og:title" content="TrackMyRMA – RMA software for service centres and OEM warranty claims">
+<meta property="og:description" content="Every faulty part on one record, from your customer to the OEM and back. OEM forms filled for you, monthly OEM batches, care packs and a live status page for customers.">
+<meta property="og:url" content="{{SITE}}/">
+<meta property="og:image" content="{{SITE}}/icons/icon-512.png">
+<meta name="twitter:card" content="summary">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "TrackMyRMA",
+  "url": "{{SITE}}/",
+  "applicationCategory": "BusinessApplication",
+  "operatingSystem": "Web browser, Android, iOS, Windows, macOS",
+  "description": "RMA ticket management for service centres and dealers who repair on behalf of the OEM and claim from them: OEM RMA forms, OEM batches, care packs, device history and a customer status page.",
+  "publisher": { "@type": "Organization", "name": "Infinite Solutions", "address": { "@type": "PostalAddress", "addressLocality": "New Delhi", "addressCountry": "IN" } }
+}
+</script>
+<script src="/landing.js" defer></script>
+<style>
+:root{--ink:#1e1b4b;--ink2:#2c2a78;--accent:#303090;--tint:#ececf9;--paper:#f6f5fa;--line:#e7e5f0;--muted:#5f6278;--text2:#474a63;--ok:#17704a}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;color:var(--ink);background:#fff;line-height:1.55;font-size:17px}
+a{color:var(--accent)}
+img{max-width:100%;height:auto;display:block}
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+.skip{position:absolute;left:-999px}.skip:focus{left:12px;top:12px;background:#fff;padding:8px;z-index:9}
+header.top{position:sticky;top:0;background:rgba(255,255,255,.94);backdrop-filter:blur(6px);border-bottom:1px solid var(--line);z-index:5}
+header.top .wrap{display:flex;align-items:center;justify-content:space-between;height:64px;gap:16px}
+.brand img{height:34px;width:auto}
+nav.links{display:flex;gap:22px;align-items:center;font-size:15px}
+nav.links a{color:var(--text2);text-decoration:none}
+nav.links a:hover{color:var(--ink)}
+.btn{display:inline-block;padding:12px 20px;border-radius:10px;font-weight:600;text-decoration:none;font-size:16px;border:1.5px solid transparent}
+.btn.primary{background:var(--accent);color:#fff}
+.btn.primary:hover{background:var(--ink2)}
+.btn.ghost{border-color:var(--line);color:var(--ink);background:#fff}
+.btn.ghost:hover{border-color:var(--accent)}
+.btn.small{padding:8px 14px;font-size:15px}
+.hero{background:linear-gradient(180deg,var(--paper),#fff);padding:64px 0 48px}
+.hero .wrap{display:grid;grid-template-columns:1.05fr 1fr;gap:48px;align-items:center}
+.eyebrow{display:inline-block;font-size:14px;font-weight:600;color:var(--accent);background:var(--tint);padding:4px 10px;border-radius:999px;margin:0 0 16px}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.12;margin:0 0 18px;letter-spacing:-.02em}
+.lede{font-size:19px;color:var(--text2);margin:0 0 26px;max-width:36em}
+.cta{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+.fine{font-size:14px;color:var(--muted);margin-top:12px}
+.shot{border-radius:14px;border:1px solid var(--line);box-shadow:0 18px 40px -18px rgba(30,27,75,.35);background:#fff}
+section{padding:64px 0}
+section.alt{background:var(--paper)}
+h2{font-size:clamp(26px,3vw,34px);line-height:1.2;margin:0 0 14px;letter-spacing:-.01em}
+.sub{color:var(--text2);max-width:46em;margin:0 0 32px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:22px}
+.card h3{font-size:18px;margin:0 0 8px}
+.card p{margin:0;color:var(--text2);font-size:16px}
+.steps{counter-reset:s;list-style:none;padding:0;margin:0;display:grid;gap:14px}
+.steps li{counter-increment:s;position:relative;padding:16px 18px 16px 62px;background:#fff;border:1px solid var(--line);border-radius:12px}
+.steps li::before{content:counter(s);position:absolute;left:18px;top:14px;width:30px;height:30px;border-radius:50%;background:var(--accent);color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:15px}
+.steps b{display:block}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center}
+.two + .two{margin-top:56px}
+.two h3{font-size:24px;margin:0 0 10px}
+.two p{color:var(--text2);margin:0 0 10px}
+ul.ticks{padding:0;margin:14px 0 0;list-style:none}
+ul.ticks li{padding-left:28px;position:relative;margin:8px 0;color:var(--text2)}
+ul.ticks li::before{content:"";position:absolute;left:4px;top:.45em;width:12px;height:7px;border-left:2.5px solid var(--ok);border-bottom:2.5px solid var(--ok);transform:rotate(-45deg)}
+.phones{display:flex;gap:16px;justify-content:center}
+.phones img{width:31%;border-radius:18px}
+details{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:0 0 10px}
+summary{font-weight:600;cursor:pointer}
+details p{color:var(--text2);margin:10px 0 0}
+.band{background:var(--ink);color:#fff;text-align:center;padding:56px 0}
+.band h2{color:#fff}
+.band p{color:#d9d8ee;margin:0 auto 24px;max-width:40em}
+.band .btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.4)}
+footer.foot{padding:36px 0;font-size:15px;color:var(--muted);border-top:1px solid var(--line)}
+footer.foot .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;justify-content:space-between}
+footer.foot nav{display:flex;gap:18px;flex-wrap:wrap}
+@media (max-width:880px){
+  .hero .wrap,.two{grid-template-columns:1fr}
+  .grid{grid-template-columns:1fr 1fr}
+  nav.links .hide-s{display:none}
+  .two.flip > :first-child{order:2}
+}
+@media (max-width:560px){.grid{grid-template-columns:1fr}body{font-size:16px}.hero{padding-top:40px}}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="TrackMyRMA home"><img src="/brand/trackmyrma-logo.svg" alt="TrackMyRMA" width="160" height="34"></a>
+    <nav class="links" aria-label="Main">
+      <a class="hide-s" href="#features">Features</a>
+      <a class="hide-s" href="#how">How it works</a>
+      <a class="hide-s" href="/help">User guide</a>
+      <a href="/login">Log in</a>
+      <a class="btn primary small" href="/signup">Free trial</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <p class="eyebrow">RMA software for service centres</p>
+      <h1>Track every RMA from your customer to the OEM and back</h1>
+      <p class="lede">TrackMyRMA keeps every faulty part on one record, from the moment a customer reports it until the repaired or replaced part is back with them. It fills your OEM's RMA form, keeps the OEM RMA number and dispatch details, reminds you what is waiting and tells your customer where things stand.</p>
+      <div class="cta">
+        <a class="btn primary" href="/signup">Start 30-day free trial</a>
+        <a class="btn ghost" href="/login">Log in</a>
+      </div>
+      <p class="fine">Every feature, up to 3 logins and 50 RMAs during the trial. No card needed.</p>
+    </div>
+    <img class="shot" src="/guide-img/dashboard.webp" width="1600" height="900" alt="TrackMyRMA dashboard showing open RMAs at each step, reminders and recently updated RMAs" fetchpriority="high">
+  </div>
+</section>
+
+<section id="who">
+  <div class="wrap">
+    <h2>Made for the service centre in the middle</h2>
+    <p class="sub">Most RMA software is made for manufacturers handling their own product returns, or for online shops handling customer returns. TrackMyRMA is made for the service centre or dealer in the middle, who repairs on behalf of the OEM and has to claim from them.</p>
+    <div class="grid">
+      <div class="card"><h3>The OEM paperwork, done</h3><p>The OEM paperwork is the slow part of warranty work. TrackMyRMA fills the OEM's own form, sends the email, groups parts into batches and keeps the OEM RMA number, dates and documents on each RMA.</p></div>
+      <div class="card"><h3>No care pack left unregistered</h3><p>Care packs (extended warranties) are tracked from your sales invoice through the OEM PO, OEM invoice and payment, so no printer sold with cover is left unregistered with the OEM.</p></div>
+      <div class="card"><h3>Fewer "where is my printer?" calls</h3><p>Your customer gets an email at each step and a private status page, without a login and without calling you.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="features" class="alt">
+  <div class="wrap">
+    <h2>Features</h2>
+    <p class="sub">Built around how a service centre really works: customer, your bench, OEM, back to the customer, with every step, date and document on one RMA.</p>
+    <div class="grid">
+      <div class="card"><h3>Your OEM's own RMA form, filled for you</h3><p>One click fills the OEM's Excel RMA form with the RMA details and photos, and emails it with the attachment. Use the built-in form or upload your OEM's template.</p></div>
+      <div class="card"><h3>OEM batches with packing list and challans</h3><p>Send a month's RMAs in one box: packing list in Excel, courier and docket, delivery challan PDF on every RMA.</p></div>
+      <div class="card"><h3>Care packs checked against the OEM PO</h3><p>Register sales from the invoice PDF or Zoho Books, check every serial against the OEM purchase order, and track the OEM invoice and payment until it is 100% verified.</p></div>
+      <div class="card"><h3>Device history for every serial</h3><p>Every RMA and every part ever replaced on a printer, with print-head claim limits and care pack cover shown when you type the serial.</p></div>
+      <div class="card"><h3>Duplicate RMA checks</h3><p>The same part on an open RMA is flagged before a second RMA is raised. Only people with permission can override it, and they must give a reason.</p></div>
+      <div class="card"><h3>Bulk RMAs from photo zips</h3><p>Many printers back at once? Upload one zip of photos per printer, named with its serial, and each becomes a draft RMA to review.</p></div>
+      <div class="card"><h3>Reminders every morning</h3><p>RMAs to send, OEMs to chase, parts to dispatch, care pack POs and payments due. Admins and Managers also get the list by email at 9 am IST.</p></div>
+      <div class="card"><h3>Reports and Excel export</h3><p>Filter RMAs by customer, date range and status, see the totals, and export every field to Excel. Import old RMAs and customers from Excel or CSV.</p></div>
+      <div class="card"><h3>Made for India</h3><p>Prices in rupees with GST, payment by UPI, card or netbanking, Zoho Books challans and invoices, IST reminders and day-first dates.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="wrap">
+    <h2>How an RMA moves through TrackMyRMA</h2>
+    <p class="sub">Each step records the date and who did it, with full history on every RMA.</p>
+    <ol class="steps">
+      <li><b>Raise the RMA</b>Pick the customer, type the printer serial and the faulty part, and take photos. Care pack cover and earlier RMAs for that printer show straight away.</li>
+      <li><b>Send it to the OEM</b>Generate the OEM Excel form with the photos, email it to the OEM, then enter the OEM RMA number when they reply.</li>
+      <li><b>Dispatch to the OEM in a batch</b>Tick the RMAs going in the box, add courier, docket and challan. The packing list downloads and every RMA moves to "Dispatched to OEM".</li>
+      <li><b>Goods back from the OEM</b>Enter the serial of the part received. It shows in the printer's device history.</li>
+      <li><b>Dispatch to the customer and close</b>Add the delivery challan and courier details, or create the challan in Zoho Books from the RMA. Close it once the customer confirms.</li>
+    </ol>
+  </div>
+</section>
+
+<section class="alt">
+  <div class="wrap">
+    <div class="two">
+      <div>
+        <h3>The OEM email, ready to send</h3>
+        <p>The email from your company settings is filled in with the OEM form attached. Replies go to your company email. Prefer your own mailbox? Copy the text and mark it sent.</p>
+        <ul class="ticks">
+          <li>Several RMAs at once: one ZIP with each RMA's OEM form and photos</li>
+          <li>The first five photos go into the OEM form</li>
+          <li>Up to 40 photos or PDFs on each RMA</li>
+        </ul>
+      </div>
+      <img class="shot" src="/guide-img/rma-email-oem.webp" width="970" height="950" alt="Emailing the OEM from an RMA with the filled RMA form attached" loading="lazy">
+    </div>
+    <div class="two flip">
+      <img class="shot" src="/guide-img/customer-status.webp" width="1600" height="900" alt="Private RMA status page a customer sees, with each step, item, serial and docket" loading="lazy">
+      <div>
+        <h3>What your customer sees</h3>
+        <p>With customer updates on, your customer gets an email at each step with a "See live status" button. The status page shows only that one RMA, with your name, logo and contact buttons. No login is needed, and the link cannot be guessed.</p>
+      </div>
+    </div>
+    <div class="two">
+      <div>
+        <h3>Works on the bench</h3>
+        <p>Install it on a phone or tablet like an app, take photos of the faulty part and raise the RMA on the spot. It also runs in any current browser on a computer, with nothing to install or maintain.</p>
+        <ul class="ticks">
+          <li>Android, iPhone and iPad from the browser</li>
+          <li>Windows and Mac from Chrome or Edge</li>
+          <li>Help on every screen, plus a full <a href="/help">user guide</a></li>
+        </ul>
+      </div>
+      <div class="phones">
+        <img src="/guide-img/phone-dashboard.webp" width="780" height="1688" alt="TrackMyRMA dashboard on a phone" loading="lazy">
+        <img src="/guide-img/phone-new-rma.webp" width="780" height="1688" alt="Raising a new RMA on a phone" loading="lazy">
+        <img src="/guide-img/phone-more.webp" width="780" height="1688" alt="The More menu on a phone" loading="lazy">
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="privacy">
+  <div class="wrap">
+    <h2>Private by design</h2>
+    <p class="sub">Your company's data belongs to you. Each company's data is kept in its own separate database, and other companies using TrackMyRMA cannot see it.</p>
+    <div class="grid">
+      <div class="card"><h3>Two-step login for everyone</h3><p>Every login uses an authenticator app, with recovery codes, lockout after wrong tries and sign-out after idle minutes.</p></div>
+      <div class="card"><h3>Support only with your permission</h3><p>Our support console cannot download your RMAs, customers, photos or PDFs unless your Admin turns on support access, which ends by itself after 24 hours.</p></div>
+      <div class="card"><h3>Backups you can see</h3><p>Encrypted nightly backups, emailed backups if you want them, a full download any time, and a log of every copy made of your data.</p></div>
+    </div>
+    <p class="fine" style="margin-top:20px">Read the <a href="/privacy">privacy policy</a> and <a href="/terms">terms of service</a>.</p>
+  </div>
+</section>
+
+<section id="faq" class="alt">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <details><summary>Who is TrackMyRMA for?</summary><p>Service centres and dealers who repair on behalf of an OEM and claim from them, for example printer service partners. It is not made for online shops handling customer returns.</p></details>
+    <details><summary>What do I need to start?</summary><p>A computer, tablet or phone with a current browser and internet. Each person needs their own email address and an authenticator app on their phone (Google Authenticator, Microsoft Authenticator or Authy).</p></details>
+    <details><summary>What is in the free trial?</summary><p>30 days with every feature, up to 3 logins and 50 new RMAs. No card is needed. After the trial ends the app is read-only for 7 days, so you can still see and export everything while you decide.</p></details>
+    <details><summary>How are plans priced?</summary><p>Plans are priced per company with a set number of logins, not per user per month. Every plan has every feature. You can pay monthly or yearly by UPI, card, netbanking or wallet.</p></details>
+    <details><summary>Can my team use it on their own phones?</summary><p>Yes. Each person has their own login, and roles decide what they can do: Admin, Manager, Technician or Viewer.</p></details>
+    <details><summary>Can I bring my old RMAs?</summary><p>Yes. Import RMAs and customers from Excel or CSV, such as an old tracker sheet. A dry-run check shows what will be imported first.</p></details>
+    <details><summary>How do I get my data out?</summary><p>Company settings, then Backups, then Download full backup gives a ZIP with every table as a CSV that opens in Excel, plus photos and PDFs.</p></details>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>Try TrackMyRMA free for 30 days</h2>
+    <p>Set up your company, add your team and raise your first RMA today. Questions? Call or WhatsApp +91 93110 11467.</p>
+    <div class="cta" style="justify-content:center">
+      <a class="btn primary" href="/signup">Start free trial</a>
+      <a class="btn ghost" href="tel:+919311011467">Call +91 93110 11467</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <span>TrackMyRMA is a product of Infinite Solutions, New Delhi, India · <a href="mailto:support@trackmyrma.com">support@trackmyrma.com</a> · <a href="tel:+919311011467">+91 93110 11467</a></span>
+    <nav aria-label="Footer"><a href="/help">User guide</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/login">Log in</a></nav>
+  </div>
+</footer>
+</body>
+</html>
