@@ -89,8 +89,15 @@ export function migrateRepair(sql) {
 export const repairMethods = {
   repairCfg() {
     const g = (k, d = '') => this.one('SELECT value FROM meta WHERE key = ?', `repair:${k}`)?.value ?? d;
-    return { on: g('on', '0') === '1', notify: g('notify', '').split(',').map((x) => x.trim()).filter(Boolean), promo: g('promo', ''),
+    return { on: g('on', '0') === '1', notify: g('notify', '').split(',').map((x) => x.trim()).filter(Boolean), helpTo: g('help_to', '').split(',').map((x) => x.trim()).filter(Boolean), promo: g('promo', ''),
       fee: Number(g('fee', '0')) || 0, gst: g('gst', '18') === '' ? 18 : Number(g('gst', '18')), upi: g('upi', ''), payee: g('payee', ''), bank: g('bank', ''), verify: g('verify', '0') === '1', siteOnly: g('site_only', '0') === '1', video: g('video', ''), siteUrl: g('site_url', ''), sites: g('sites', ''), feeNote: g('fee_note', '₹100 is adjustable: we will give you ₹100 off your next purchase from us — a new printer, labels or ribbons.') };
+  },
+  // Website help page "Book service" form: who gets the booking, and which websites may send it.
+  helpBookingCfg() {
+    const c = this.repairCfg();
+    const hosts = String(c.sites || '').split(',').map((h) => h.trim()).filter(Boolean);
+    try { if (c.siteUrl) hosts.push(new URL(c.siteUrl).host.replace(/^www\./, '')); } catch { /* no site */ }
+    return { to: c.helpTo.length ? c.helpTo : c.notify, hosts };
   },
   // Staff (Admin): settings on the Automations page.
   repairSettings() {
@@ -99,7 +106,7 @@ export const repairMethods = {
       ? this.one('SELECT COUNT(*) AS n, MAX(at) AS last FROM repair_requests') : { n: 0, last: null };
     return { ...c, bulkOn: this.bulkOn(), requests: n.n, lastRequest: n.last };
   },
-  repairSave(user, { on, notify, promo, fee, gst, upi, payee, bank, feeNote, verify, siteOnly, siteUrl, sites, video } = {}) {
+  repairSave(user, { on, notify, helpTo, promo, fee, gst, upi, payee, bank, feeNote, verify, siteOnly, siteUrl, sites, video } = {}) {
     // How-to video: a YouTube link or id; only the 11-character id is kept.
     const vid = youtubeId(video);
     if (video && !vid) throw new ValidationError({ video: 'Paste a YouTube link, e.g. https://youtu.be/abc123XYZ_-' });
@@ -120,9 +127,16 @@ export const repairMethods = {
     if (bad.length) throw new ValidationError({ notify: `Not an email address: ${bad.join(', ')}` });
     if (list.length > 10) throw new ValidationError({ notify: 'Up to 10 addresses' });
     if (on && !list.length) throw new ValidationError({ notify: 'Add at least one address for the copies (for example your RMA mailbox)' });
+    // Website help page "Book service" bookings: their own addresses (e.g. jagdish@ or support@). Empty = the copies list above.
+    const help = helpTo === undefined ? null : [...new Set(String(Array.isArray(helpTo) ? helpTo.join(',') : helpTo || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+    if (help) {
+      const badH = help.filter((x) => !EMAIL_RE.test(x));
+      if (badH.length) throw new ValidationError({ helpTo: `Not an email address: ${badH.join(', ')}` });
+      if (help.length > 5) throw new ValidationError({ helpTo: 'Up to 5 addresses' });
+    }
     if (on && !this.bulkOn()) throw err(409, 'Customer requests arrive as draft RMAs, so switch on "Bulk RMA from photos" first (Automations).');
     const set = (k, v) => this.sql.exec('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', `repair:${k}`, v);
-    set('on', on ? '1' : '0'); set('notify', list.join(',')); set('promo', String(promo || '').trim().slice(0, 200));
+    set('on', on ? '1' : '0'); set('notify', list.join(',')); if (help) set('help_to', help.join(',')); set('promo', String(promo || '').trim().slice(0, 200));
     set('fee', String(Math.round(amt))); set('gst', String(gstPct)); set('upi', vpa); set('payee', String(payee || '').trim().slice(0, 60));
     if (verify !== undefined) set('verify', verify ? '1' : '0');
     if (siteOnly !== undefined) set('site_only', siteOnly ? '1' : '0');
@@ -145,6 +159,7 @@ export const repairMethods = {
         const set = (k, v) => this.sql.exec('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', k, v);
         if (pt.fee !== undefined) set('repair:fee', String(Math.max(0, Math.round(Number(pt.fee) || 0))));
         if (pt.video !== undefined) set('repair:video', youtubeId(pt.video));
+        if (pt.helpTo !== undefined) set('repair:help_to', String(pt.helpTo).split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter((x) => EMAIL_RE.test(x)).slice(0, 5).join(','));
         set('repair:patch', String(pt.id));
         this.audit(null, 'repair_page_settings', 'settings', null, { patch: pt.id, fee: pt.fee, by: 'home company update' });
       }

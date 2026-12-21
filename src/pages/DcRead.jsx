@@ -132,14 +132,15 @@ export function RepairPagePanel({ code }) {
   const toast = useToast();
   const [c, setC] = useState(null);
   const [notify, setNotify] = useState('');
+  const [helpTo, setHelpTo] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => { get('/api/settings/repair').then((x) => { setC(x); setNotify((x.notify || []).join(', ')); }).catch(() => setC({ allowed: false })); }, []);
+  useEffect(() => { get('/api/settings/repair').then((x) => { setC(x); setNotify((x.notify || []).join(', ')); setHelpTo((x.helpTo || []).join(', ')); }).catch(() => setC({ allowed: false })); }, []);
   if (!c) return null;
   const origin = window.location.origin;
   const link = `${origin}/repair/${String(code || '').toLowerCase()}`;
   async function save() {
     setBusy(true);
-    try { const x = await api('PUT', '/api/settings/repair', { on: c.on, notify, promo: c.promo, fee: c.fee, gst: c.gst, upi: c.upi, payee: c.payee, bank: c.bank, feeNote: c.feeNote, verify: !!c.verify, video: c.videoText !== undefined ? c.videoText : (c.video || ''), siteOnly: !!c.siteOnly, siteUrl: c.siteUrl || '', sites: c.sites || '' }); setC({ ...x, allowed: true }); setNotify(x.notify.join(', ')); toast('Saved'); }
+    try { const x = await api('PUT', '/api/settings/repair', { on: c.on, notify, helpTo, promo: c.promo, fee: c.fee, gst: c.gst, upi: c.upi, payee: c.payee, bank: c.bank, feeNote: c.feeNote, verify: !!c.verify, video: c.videoText !== undefined ? c.videoText : (c.video || ''), siteOnly: !!c.siteOnly, siteUrl: c.siteUrl || '', sites: c.sites || '' }); setC({ ...x, allowed: true }); setNotify(x.notify.join(', ')); setHelpTo((x.helpTo || []).join(', ')); toast('Saved'); }
     catch (e) { toast(e.fields ? Object.values(e.fields).join(' ') : e.message, true); } finally { setBusy(false); }
   }
   return (
@@ -155,6 +156,9 @@ export function RepairPagePanel({ code }) {
           <label className="check"><input type="checkbox" checked={c.on} onChange={(e) => setC({ ...c, on: e.target.checked })} /> Page open for customers</label>
           <label className="field" style={{ maxWidth: 560, marginTop: 8 }}><span>Send a copy of each request to (comma separated)</span>
             <input type="text" value={notify} placeholder="you@company.com, service@company.com" onChange={(e) => setNotify(e.target.value)} /></label>
+          <label className="field" style={{ maxWidth: 560 }}><span>Website help page "Book service" bookings go to <small className="muted">(comma separated · empty = the addresses above)</small></span>
+            <input type="text" value={helpTo} placeholder="jagdish@company.com or support@company.com" onChange={(e) => setHelpTo(e.target.value)} />
+            <small className="muted">Sent from your sending mailbox; replying goes straight to the customer.</small></label>
           <label className="field" style={{ maxWidth: 560 }}><span>One line at the end of the customer's email <small className="muted">(optional)</small></span>
             <input type="text" maxLength={200} value={c.promo || ''} placeholder="Need spares or a care pack? Visit our website." onChange={(e) => setC({ ...c, promo: e.target.value })} /></label>
           <fieldset style={{ border: 0, padding: 0, margin: '6px 0 0' }}><legend className="small"><b>Processing fee for printers not bought from you</b> <span className="muted">(0 = no fee)</span></legend>

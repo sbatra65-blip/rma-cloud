@@ -196,6 +196,10 @@ async function handle(request, env, ctx) {
     return json({ ok: true });
   }
 
+  // Website help page "Book service" form: posted from the company's own website (cross-site), so it is checked here
+  // against that company's allowed websites instead of the same-site rule below.
+  if (path === '/api/help-booking') return await helpBooking(request, env, ctx, url, method, client);
+
   // Block cross-site writes: every non-GET must come from this site's own pages.
   if (method !== 'GET' && method !== 'HEAD') {
     const origin = request.headers.get('Origin');
@@ -1956,6 +1960,59 @@ ${r.fee ? `<p><b>Processing fee ₹${r.fee.total.toFixed(2)}</b> (₹${r.fee.bas
 <p>Each printer is a <b>draft RMA</b> waiting for review: <a href="${htmlEsc(appUrl)}/drafts">${htmlEsc(appUrl)}/drafts</a></p>
 <p>Regards,<br>TrackMyRMA</p></div>`;
   return { subject: `New repair request ${r.ref} – ${r.printers.length} printer${r.printers.length === 1 ? '' : 's'} (${c.company || c.name})`, html };
+}
+
+// ---------- Website help page "Book service" form ----------
+// The company's website posts the booking here; it is emailed from the company's sending mailbox (e.g. jagdish@) to the
+// addresses in Settings → Customer repair page → "Book service bookings go to", with Reply-To set to the customer.
+const GST_CH = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+function gstinOk(g) {
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(g)) return false;
+  let sum = 0;
+  for (let i = 0; i < 14; i++) { const p = GST_CH.indexOf(g[i]) * (i % 2 ? 2 : 1); sum += Math.floor(p / 36) + (p % 36); }
+  return GST_CH[(36 - (sum % 36)) % 36] === g[14];
+}
+async function helpBooking(request, env, ctx, url, method, client) {
+  const slug = String(url.searchParams.get('c') || '').trim().slice(0, 12);
+  const co = await dcall(env, 'repairResolve', { slug });
+  if (!co) return err(404, 'Not found');
+  if (co.home && env.REPAIR_HOME_DEFAULTS) await repairPC(env, co.id, 'repairSeed', { defaults: env.REPAIR_HOME_DEFAULTS, patch: env.REPAIR_HOME_PATCH || '' });
+  const cfg = await repairPC(env, co.id, 'helpBookingCfg', {});
+  const hosts = new Set([...(cfg.hosts || []), ...(co.home ? String(env.HELP_BOOKING_SITES || '').split(',') : [])].map((h) => h.trim().toLowerCase().replace(/^www\./, '')).filter(Boolean));
+  const origin = request.headers.get('Origin') || '';
+  let host = '';
+  try { host = new URL(origin).host.toLowerCase().replace(/^www\./, ''); } catch { host = ''; }
+  if (!origin.startsWith('https://') || !hosts.has(host)) return err(403, 'Request blocked: wrong origin.');
+  const cors = { 'Access-Control-Allow-Origin': origin, Vary: 'Origin', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' };
+  const reply = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...cors } });
+  if (method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+  if (method !== 'POST') return reply({ error: 'Not found' }, 404);
+  await dcall(env, 'trackLimit', { ip: `help-booking:${client.ip}`, max: 20 });
+  let b = {};
+  try { b = await body(request, 20 * 1024); } catch (e) { return reply({ error: 'Please try again.' }, 400); }
+  if (b.website) return reply({ ok: true }); // bots fill the hidden field
+  const t = (v, n) => String(v ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, n);
+  const d = { model: t(b.model, 80), serial: t(b.serial, 60), name: t(b.name, 80), phone: t(b.phone, 30), email: t(b.email, 120).toLowerCase(), city: t(b.city, 60),
+    company: t(b.company, 120), gstin: t(b.gstin, 15).toUpperCase().replace(/[^0-9A-Z]/g, ''), noGst: !!b.noGst, state: t(b.state, 60),
+    problem: String(b.problem ?? '').trim().slice(0, 2000), lang: b.lang === 'hi' ? 'Hindi' : 'English', page: t(b.page, 200) };
+  const missing = ['model', 'name', 'phone', 'email', 'city', 'problem'].filter((k) => !d[k]);
+  if (missing.length) return reply({ error: 'Please fill in the fields marked *.', fields: missing }, 422);
+  if (!/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(d.email)) return reply({ error: 'Please check the email address.', fields: ['email'] }, 422);
+  if (!d.noGst && !gstinOk(d.gstin)) return reply({ error: 'Please check the GSTIN, or tick the box if you don\u2019t have GST.', fields: ['gstin'] }, 422);
+  if (d.noGst) d.gstin = '';
+  const to = (cfg.to || []).filter(Boolean);
+  if (!to.length) return reply({ error: 'Bookings are not set up yet. Please call us.' }, 503);
+  const row = (k, v) => `<tr><td style="color:#666;padding-right:12px;vertical-align:top">${k}</td><td>${htmlEsc(v || '—')}</td></tr>`;
+  const subject = `Service booking – ${d.model} – ${d.company || d.name} (${d.city})`;
+  const html = (rcpt) => `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222"><p>${htmlEsc(digestGreeting(rcpt))}</p><p>Greetings!!</p>
+<p>A customer booked a service from the website printer help page. Reply to this email to answer the customer directly.</p>
+<table style="font-size:13px">${row('Printer model', d.model)}${row('Serial number', d.serial)}${row('Name', d.name)}${row('Mobile / WhatsApp', d.phone)}${row('Email', d.email)}
+${row('City', d.city)}${row('Company', d.company)}${row('GSTIN', d.noGst ? 'No GST (unregistered customer)' : d.gstin)}${row('State (from GSTIN)', d.state)}${row('Problem', d.problem)}${row('Form language', d.lang)}${row('Page', d.page)}</table>
+<p>Regards,<br>TrackMyRMA</p></div>`;
+  const sent = [];
+  for (const rcpt of to) sent.push(await companyMail(env, co.id, { to: rcpt, replyTo: d.email, subject, html: html(rcpt) }, { companyName: co.name }));
+  if (!sent.some((x) => x.ok)) { console.error('help booking mail', sent.map((x) => x.error)); return reply({ error: 'We could not send your booking just now. Please call us.' }, 502); }
+  return reply({ ok: true });
 }
 
 async function repairRoute(request, env, ctx, url, path, method, client) {
