@@ -23,6 +23,7 @@ async function tokenPost(accounts, form) {
 // Local tests only: point every Zoho call at a stand-in server.
 export function useZohoDev(base) { if (base) DCS.local = [base, base]; }
 const writeScopeHelp = 'The Zoho connection is missing permission to create inventory adjustments. Company settings → Zoho Books: generate a NEW grant code with the scope shown there (it now includes ZohoInventory.inventoryadjustments.CREATE) and click Connect again.';
+const piScopeHelp = 'The Zoho connection cannot make a PI or add a customer yet. Company settings → Zoho Books: generate a NEW grant code with the scope shown there (it now includes ZohoBooks.estimates.CREATE, ZohoBooks.estimates.READ and ZohoBooks.contacts.CREATE) and click Connect again.';
 const mailScopeHelp = 'The Zoho connection cannot read email yet. Company settings → Zoho Books: generate a NEW grant code with the scope shown there (it now includes ZohoMail.accounts.READ, ZohoMail.folders.READ and ZohoMail.messages.READ) and click Connect again.';
 const htmlToTextZ = (h) => String(h || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, ' ')
   .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
@@ -326,6 +327,62 @@ export class Zoho {
       return this.purchaseOrderById(hit.purchaseorder_id);
     }
     return null;
+  }
+
+  // ---------- Paid repairs: customer by GSTIN, new customer, PI (an estimate in Zoho Books) ----------
+  async piCall(method, path, opts) {
+    try { return await this.call(method, path, opts); } catch (e) { if (e.status === 403) throw zerr(403, piScopeHelp); throw e; }
+  }
+  // The search also returns near matches, so the GSTIN is compared here. (With contact_type in the query Zoho ignores the text.)
+  async customerByGstin(gstin) {
+    const g = String(gstin || '').trim().toUpperCase();
+    if (!g) return null;
+    const d = await this.call('GET', 'contacts', { query: { search_text: g, per_page: 50 } });
+    const hits = (d.contacts || []).filter((c) => String(c.gst_no || '').toUpperCase() === g && c.contact_type !== 'vendor');
+    const hit = hits.find((c) => c.status !== 'inactive') || null;
+    return hit ? this.customerGet(str(hit.contact_id)) : null;
+  }
+  async createCustomer(v) {
+    const [first_name, ...rest] = String(v.person || '').split(' ').filter(Boolean);
+    const body = {
+      contact_name: v.name, company_name: v.name, contact_type: 'customer', customer_sub_type: 'business',
+      gst_treatment: v.gstin ? 'business_gst' : 'business_none', ...(v.gstin ? { gst_no: v.gstin } : {}), place_of_contact: v.stateCode,
+      billing_address: { address: v.address, city: v.city || undefined, state: v.state, zip: v.pin, country: 'India', phone: v.phone || undefined },
+      contact_persons: [{ first_name: first_name || v.name, last_name: rest.join(' ') || undefined, email: v.email || undefined, mobile: v.phone || undefined, is_primary_contact: true }],
+    };
+    const { contact: c } = await this.piCall('POST', 'contacts', { body });
+    if (!c?.contact_id) throw zerr(502, 'Zoho Books did not confirm the new customer. Look for it in Zoho Books before trying again.');
+    return { id: str(c.contact_id), name: str(c.contact_name) || v.name, gstin: str(c.gst_no) || v.gstin, state: v.state };
+  }
+  // The organisation's own GST state, e.g. { code: 'DL', name: 'Delhi' }.
+  async homeState() {
+    const { organization: o } = await this.call('GET', `organizations/${encodeURIComponent(this.orgId)}`);
+    const a = o?.address || {};
+    if (!a.state_code) throw zerr(422, 'Zoho Books does not show the state of your organisation. Set it in Zoho Books → Settings → Organisation profile.');
+    return { code: str(a.state_code), name: str(a.state) || str(a.state_code) };
+  }
+  // The GST rate to use: CGST + SGST inside the home state, IGST outside.
+  async gstTax(percent, intra) {
+    const d = await this.call('GET', 'settings/taxes', { query: { per_page: 200 } });
+    const t = (d.taxes || []).find((x) => Number(x.tax_percentage) === percent && x.tax_specification === (intra ? 'intra' : 'inter') && !x.is_inactive);
+    if (!t) throw zerr(422, `Zoho Books has no active ${intra ? 'GST' : 'IGST'} ${percent}% tax. Add it in Zoho Books → Settings → Taxes.`);
+    return str(t.tax_id);
+  }
+  async itemByName(name) {
+    const want = String(name).toLowerCase();
+    return (await this.itemSearch(name)).find((i) => String(i.name).toLowerCase() === want) || null;
+  }
+  piOut(e) { return e ? { id: str(e.estimate_id), number: str(e.estimate_number), date: str(e.date), total: Number(e.total || 0), subTotal: Number(e.sub_total || 0) || null } : null; }
+  async estimateByReference(ref) {
+    const d = await this.piCall('GET', 'estimates', { query: { reference_number: ref } });
+    const hit = (d.estimates || []).find((e) => str(e.reference_number) === ref && e.status !== 'declined');
+    if (!hit) return null;
+    return this.piOut((await this.piCall('GET', `estimates/${encodeURIComponent(hit.estimate_id)}`)).estimate || hit);
+  }
+  async createEstimate(body) {
+    const e = this.piOut((await this.piCall('POST', 'estimates', { body })).estimate);
+    if (!e?.id) throw zerr(502, 'Zoho Books did not confirm the PI. Look for it in Zoho Books before trying again.');
+    return e;
   }
 
   // Customer contact by exact name (Zoho requires customer_id on a delivery challan).

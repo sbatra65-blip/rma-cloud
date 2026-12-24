@@ -31,6 +31,20 @@ export const SCREEN_HELP = [
     tips: ['The search box in the left menu searches RMAs from any screen.'],
   },
   {
+    test: (r) => r === '/paid-repairs' || /^\/paid-repairs\//.test(r),
+    title: 'Paid repairs',
+    guide: 'paid-repairs',
+    what: 'Out-of-warranty jobs the customer pays for. They have their own numbers and reports and are never counted as warranty RMAs.',
+    steps: [
+      'Press "New paid repair" and check the printer serial or the customer\'s GSTIN. What is already known fills itself.',
+      'Write what you found, add parts and service with rates, save, and press "Send estimate".',
+      'When the customer agrees, press "Record approval". The repair stays locked until then.',
+      'Write each check, part change and test under "Work done on this printer", then press "Mark ready".',
+      'Press "Make PI in Zoho", record the payment, add the invoice number and press "Mark delivered".',
+    ],
+    tips: ['Website requests for printers out of cover wait under Requests. Accept them, or move them to Draft RMAs.', 'Report has a summary, a month by month list and the history of one printer, each with Excel export.'],
+  },
+  {
     test: (r) => r === '/conversions' || /^\/conversions\//.test(r),
     title: 'Conversions',
     guide: 'conversions',

@@ -798,6 +798,100 @@ async function handle(request, env, ctx) {
     });
   }
 
+  // ---------- Paid (out-of-warranty) repairs (worker/paidrepairs.js) ----------
+  if (path.startsWith('/api/paid-repairs')) {
+    const q = Object.fromEntries(url.searchParams);
+    const sub = path.slice('/api/paid-repairs'.length);
+    if (sub === '' && method === 'GET') return respond(await ccall(env, user, 'paidList', { q: q.q }));
+    if (sub === '' && method === 'POST') return respond(await ccall(env, user, 'paidCreate', { job: await body(request) }));
+    if (sub === '/report' && method === 'GET') return respond(await ccall(env, user, 'paidReport'));
+    if (sub === '/printer' && method === 'GET') return respond(await ccall(env, user, 'paidPrinter', { sn: q.sn }));
+    if (sub === '/serial' && method === 'GET') return respond(await ccall(env, user, 'paidSerial', { sn: q.sn }));
+    if (sub === '/customer' && method === 'GET') return respond(await ccall(env, user, 'paidCustomer', { gstin: q.gstin }));
+    if (sub === '/requests' && method === 'GET') return respond(await ccall(env, user, 'paidRequests'));
+    m = sub.match(/^\/requests\/(\d{1,12})\/(accept|to-draft)$/);
+    if (m && method === 'POST') return respond(await ccall(env, user, m[2] === 'accept' ? 'paidAccept' : 'paidToDraft', { ...(await body(request)), id: m[1] }));
+    m = sub.match(/^\/photos\/([0-9a-f-]{36})$/);
+    if (m && method === 'GET') {
+      const r = await ccall(env, user, 'paidPhotoGet', { id: m[1] });
+      let data = r.bytes;
+      if (r.meta.store === 'r2') {
+        if (!env.FILES) return err(500, 'Photo storage is not connected');
+        const obj = await env.FILES.get(`co/${user.companyId}/photo/${r.meta.id}`);
+        if (!obj) return err(404, 'Photo not found');
+        data = obj.body;
+      }
+      return raw(data, {
+        'Content-Type': r.meta.mime, 'Content-Disposition': `inline; filename="${String(r.meta.name || 'photo').replace(/[^\w .()-]/g, '_')}"`,
+        'Content-Security-Policy': r.meta.mime === 'application/pdf' ? "default-src 'none'; frame-ancestors 'self'" : "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'; sandbox",
+        'Cache-Control': 'private, max-age=3600',
+      });
+    }
+    if (m && method === 'DELETE') {
+      const r = await ccall(env, user, 'paidPhotoDelete', { id: m[1] });
+      if (r.store === 'r2') dropR2([m[1]]);
+      return respond({ ok: true });
+    }
+    m = sub.match(/^\/(\d{1,12})$/);
+    if (m && method === 'GET') return respond(await ccall(env, user, 'paidGet', { id: m[1] }));
+    if (m && method === 'POST') return respond(await ccall(env, user, 'paidUpdate', { id: m[1], job: await body(request) }));
+    if (m && method === 'DELETE') {
+      const r = await ccall(env, user, 'paidDelete', { id: m[1] });
+      dropR2(r.r2);
+      return respond({ ok: true });
+    }
+    m = sub.match(/^\/(\d{1,12})\/photos$/);
+    if (m && method === 'POST') {
+      if (Number(request.headers.get('Content-Length') || 0) > MAX_PHOTO) throw new ValidationError({ file: 'The file is larger than 10 MB' });
+      const bytes = await request.arrayBuffer();
+      if (!bytes.byteLength) throw new ValidationError({ file: 'The file is empty' });
+      if (bytes.byteLength > MAX_PHOTO) throw new ValidationError({ file: 'The file is larger than 10 MB' });
+      const mime = sniff(bytes);
+      if (!mime || !(mime.startsWith('image/') || mime === 'application/pdf')) throw new ValidationError({ file: 'Only photos (JPG, PNG, WEBP) or PDF files can be uploaded' });
+      const name = decodeURIComponent(request.headers.get('X-File-Name') || 'photo').replace(/[^\w .()-]/g, '_').slice(0, 120);
+      const args = { id: m[1], name, mime, bytes };
+      if (!env.FILES) return respond(await ccall(env, user, 'paidPhotoPut', args));
+      const id = uuid();
+      const key = `co/${user.companyId}/photo/${id}`;
+      await env.FILES.put(key, bytes, { httpMetadata: { contentType: mime } });
+      try { return respond(await ccall(env, user, 'paidPhotoPut', { ...args, bytes: bytes.byteLength, r2Id: id })); } catch (e) {
+        await env.FILES.delete(key);
+        throw e;
+      }
+    }
+    m = sub.match(/^\/(\d{1,12})\/(estimate|estimate-mail|send-estimate|step|pi|track-email)$/);
+    if (m && m[2] === 'estimate-mail' && method === 'GET') return respond(await ccall(env, user, 'paidEstimateMail', { id: m[1] }));
+    if (m && m[2] === 'pi' && method === 'GET') return respond(await ccall(env, user, 'paidPiInfo', { id: m[1] }));
+    if (m && method === 'POST') {
+      const b = await body(request);
+      const id = m[1];
+      if (m[2] === 'estimate') return respond(await ccall(env, user, 'paidEstimate', { ...b, id }));
+      if (m[2] === 'step') return respond(await ccall(env, user, 'paidStep', { ...b, id }));
+      if (m[2] === 'pi') return respond(await ccall(env, user, 'paidMakePi', { ...b, id }));
+      if (m[2] === 'send-estimate') {
+        if (b.how === 'other') return respond(await ccall(env, user, 'paidEstimateSent', { id, how: 'other' }));
+        const mail = await ccall(env, user, 'paidEstimateMail', { id });
+        const to = splitEmails(b.to || mail.to);
+        const bad = to.find((e) => !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(e));
+        if (!to.length) throw new ValidationError({ to: 'Enter the customer\'s email' });
+        if (bad) throw new ValidationError({ to: `Not a valid email: ${bad}` });
+        if (to.length > 5) throw new ValidationError({ to: 'At most 5 addresses' });
+        // From the company's own mailbox. If that mailbox fails, nothing is sent and the job stays where it is.
+        const sent = await companyMail(env, user.companyId, { to, replyTo: mail.replyTo || user.email, subject: mail.subject, html: mail.html, fromName: user.companyName }, { companyName: user.companyName, noFallback: true });
+        if (!sent.ok) return respond({ error: `The estimate was not sent: ${sent.error}` }, 502);
+        return respond(await ccall(env, user, 'paidEstimateSent', { id, to: to.join(', '), how: 'app' }));
+      }
+      if (m[2] === 'track-email') {
+        const d = await ccall(env, user, 'paidTrackMail', { id, to: b.to });
+        const sent = await companyMail(env, user.companyId, { to: d.to, ...customerStatusEmail({ appUrl: await appOrigin(env, url), centre: d.centre, view: d.view, token: d.token, contact: d.contact, kind: 'link' }) }, { companyName: user.companyName });
+        if (!sent.ok) return respond({ error: `Could not send: ${sent.error}` }, 502);
+        await ccall(env, user, 'paidTrackSent', { id, to: d.to });
+        return respond({ ok: true, to: d.to, warning: sent.warning });
+      }
+    }
+    return err(404, 'Not found');
+  }
+
   // ---------- Printer conversions / upgrades (worker/conversions.js) ----------
   if (path.startsWith('/api/conversions')) {
     const q = Object.fromEntries(url.searchParams);
@@ -1098,13 +1192,14 @@ async function handle(request, env, ctx) {
   return err(404, 'Not found');
 }
 
-const MODULE_LABEL = { carepack: 'Care packs', zoho: 'Zoho Books', batches: 'OEM batches', import: 'Import', reports: 'Reports', conversions: 'Conversions' };
+const MODULE_LABEL = { carepack: 'Care packs', zoho: 'Zoho Books', batches: 'OEM batches', import: 'Import', reports: 'Reports', conversions: 'Conversions', paidrepairs: 'Paid repairs' };
 function moduleFor(path) {
   if (/^\/api\/(carepack\/zoho-|settings\/zoho|rma\/\d+\/challan)/.test(path)) return 'zoho';
   if (path.startsWith('/api/carepack') || path === '/api/settings/carepack') return 'carepack';
   if (path.startsWith('/api/batches')) return 'batches';
   if (path.startsWith('/api/import')) return 'import';
   if (path.startsWith('/api/conversions')) return 'conversions';
+  if (path.startsWith('/api/paid-repairs')) return 'paidrepairs';
   return null;
 }
 
@@ -1945,7 +2040,8 @@ ${r.fee ? `<p>Processing fee for printers not bought from us: ₹${r.fee.base} +
 <p style="color:#888;font-size:12px">You received this because you sent printers for repair${siteUrl ? ` on ${htmlEsc(siteUrl)}` : ''}. Reply to this email if anything is wrong.</p></div>`;
   return { subject: `Repair request ${r.ref} received – ${r.printers.length} printer${r.printers.length === 1 ? '' : 's'}`, html };
 }
-function repairStaffMail({ to, r, appUrl }) {
+function repairStaffMail({ to, r, appUrl, paidOn }) {
+  const paid = paidOn ? r.printers.filter((p) => p.route === 'paid').length : 0;
   const rows = r.printers.map((p, i) => `<tr><td>${i + 1}</td><td style="font-family:monospace">${htmlEsc(p.serial)}</td><td>${htmlEsc(p.model || '')}</td><td>${htmlEsc(p.status)}</td></tr>`).join('');
   const c = r.customer;
   const html = `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222"><p>${htmlEsc(digestGreeting(to))}</p><p>Greetings!!</p>
@@ -1957,7 +2053,7 @@ function repairStaffMail({ to, r, appUrl }) {
 <tr><td style="color:#666">Problem</td><td>${htmlEsc(c.problem || '—')}</td></tr></table>
 <p></p><table border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:13px"><tr style="background:#f3f2f8"><th>#</th><th align="left">Serial number</th><th align="left">Model</th><th align="left">Status</th></tr>${rows}</table>
 ${r.fee ? `<p><b>Processing fee ₹${r.fee.total.toFixed(2)}</b> (₹${r.fee.base} + GST ${r.fee.gst}% × ${r.fee.count} printer${r.fee.count === 1 ? '' : 's'} not found in our records): ${r.fee.utr ? `UTR <b>${htmlEsc(r.fee.utr)}</b>` : 'no UTR given'}${r.fee.screenshot ? ', screenshot on the draft' : ''}. Confirm it in the bank before accepting.</p>` : ''}
-<p>Each printer is a <b>draft RMA</b> waiting for review: <a href="${htmlEsc(appUrl)}/drafts">${htmlEsc(appUrl)}/drafts</a></p>
+<p>${paid ? `Printers out of warranty or not in our records are waiting under <b>Paid repairs</b>: <a href="${htmlEsc(appUrl)}/paid-repairs?tab=requests">${htmlEsc(appUrl)}/paid-repairs?tab=requests</a>${paid < r.printers.length ? '<br>The others are <b>draft RMAs</b>: ' : ''}` : 'Each printer is a <b>draft RMA</b> waiting for review: '}${paid < r.printers.length ? `<a href="${htmlEsc(appUrl)}/drafts">${htmlEsc(appUrl)}/drafts</a>` : ''}</p>
 <p>Regards,<br>TrackMyRMA</p></div>`;
   return { subject: `New repair request ${r.ref} – ${r.printers.length} printer${r.printers.length === 1 ? '' : 's'} (${c.company || c.name})`, html };
 }
@@ -2165,7 +2261,7 @@ async function repairRoute(request, env, ctx, url, path, method, client) {
     ctx.waitUntil((async () => {
       const m = repairCustomerMail({ companyName: co.name, r, promo: r.promo, siteUrl: request.headers.get('Referer') ? new URL(request.headers.get('Referer')).host : '' });
       if (r.customer.email) await companyMail(env, co.id, { to: r.customer.email, ...m }, { companyName: co.name });
-      for (const to of r.notify || []) await companyMail(env, co.id, { to, ...repairStaffMail({ to, r, appUrl: app }) }, { companyName: co.name });
+      for (const to of r.notify || []) await companyMail(env, co.id, { to, ...repairStaffMail({ to, r, appUrl: app, paidOn: co.paid }) }, { companyName: co.name });
     })().catch((e) => console.error('repair mails', e)));
     return json({ ref: r.ref, printers: r.printers.map((p) => ({ serial: p.serial, model: p.model, status: p.status })), email: r.customer.email, fee: r.fee });
   }

@@ -236,9 +236,10 @@ const dmyMail = (iso) => (iso ? iso.split('-').reverse().join('-') : '');
 // Trial / access reminders: 7 and 1 days before the access date, and when read-only starts.
 // To the service centre's customer: where their RMA is, with the private status link.
 export function customerStatusEmail({ appUrl, centre, view, token, contact, kind = 'update' }) {
+  const noun = view.noun || 'RMA';
   const link = `${appUrl.replace(/\/+$/, '')}/t/${token}`;
   const host = new URL(appUrl).host;
-  const head = kind === 'link' ? `Status of RMA ${view.ticketNo}` : `${view.steps[Math.min(view.step, 4)].label}: RMA ${view.ticketNo}`;
+  const head = kind === 'link' ? `Status of ${noun} ${view.ticketNo}` : `${view.steps[Math.min(view.step, 4)].label}: ${noun} ${view.ticketNo}`;
   const steps = view.steps.map((s, i) => {
     const on = i <= view.step;
     return `<tr><td style="padding:5px 10px 5px 0;vertical-align:top"><span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${on ? '#303090' : '#dcdbe8'}"></span></td>
@@ -247,7 +248,7 @@ export function customerStatusEmail({ appUrl, centre, view, token, contact, kind
   const body = `<p>Hello${contact ? ` ${esc(contact)}` : ''},</p>
     <p>${esc(view.message)}</p>
     <table style="font-size:14px;background:#f6f5fa;border-radius:10px;padding:10px 14px;margin:12px 0;width:100%">
-      <tr><td style="color:#5f6278;padding:2px 12px 2px 0">RMA number</td><td style="font-weight:700">${esc(view.ticketNo)}</td></tr>
+      <tr><td style="color:#5f6278;padding:2px 12px 2px 0">${noun === 'RMA' ? 'RMA number' : noun}</td><td style="font-weight:700">${esc(view.ticketNo)}</td></tr>
       ${view.item ? `<tr><td style="color:#5f6278;padding:2px 12px 2px 0">Item</td><td>${esc(view.item)}</td></tr>` : ''}
       ${view.serial ? `<tr><td style="color:#5f6278;padding:2px 12px 2px 0">Serial</td><td style="font-family:Consolas,monospace">${esc(view.serial)}</td></tr>` : ''}
       ${view.docket ? `<tr><td style="color:#5f6278;padding:2px 12px 2px 0">Courier / docket</td><td>${esc(view.docket)}</td></tr>` : ''}
@@ -256,7 +257,7 @@ export function customerStatusEmail({ appUrl, centre, view, token, contact, kind
     ${button(link, 'See live status')}
     <p style="color:#5f6278;font-size:13px">Questions? Reply to this email or contact ${esc(centre.name)}${centre.phone ? ` on ${esc(centre.phone)}` : ''}.</p>`;
   const html = shell(centre.name || 'RMA status', head, body, host);
-  const text = `Hello${contact ? ` ${contact}` : ''},\n\n${view.message}\nRMA ${view.ticketNo}${view.item ? ` · ${view.item}` : ''}${view.serial ? ` · SN ${view.serial}` : ''}${view.docket ? `\nCourier / docket: ${view.docket}` : ''}\n\nLive status: ${link}\n\n${centre.name}${centre.phone ? ` · ${centre.phone}` : ''}`;
+  const text = `Hello${contact ? ` ${contact}` : ''},\n\n${view.message}\n${noun} ${view.ticketNo}${view.item ? ` · ${view.item}` : ''}${view.serial ? ` · SN ${view.serial}` : ''}${view.docket ? `\nCourier / docket: ${view.docket}` : ''}\n\nLive status: ${link}\n\n${centre.name}${centre.phone ? ` · ${centre.phone}` : ''}`;
   return { subject: `${centre.name ? `${centre.name}: ` : ''}${head}`, html, text, replyTo: centre.email || undefined, fromName: centre.name || undefined };
 }
 

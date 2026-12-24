@@ -51,7 +51,7 @@ function Status({ token }) {
         <div><b>{c.name}</b>{c.city && <span className="muted small"> · {c.city}</span>}</div>
       </div>
       <div>
-        <p className="muted small">RMA {v.ticketNo}</p>
+        <p className="muted small">{v.noun || 'RMA'} {v.ticketNo}</p>
         <h1 className="track-h">{v.steps[v.step].label}</h1>
         <p className="track-msg">{v.message}</p>
       </div>
@@ -74,10 +74,10 @@ function Status({ token }) {
       {v.terms && <p className="muted small">{v.terms}</p>}
       {(c.phone || c.email) && (
         <div className="track-contact">
-          <span className="muted small">Questions about this RMA?</span>
+          <span className="muted small">Questions about this {v.noun ? v.noun.toLowerCase() : 'RMA'}?</span>
           <div className="row wrap">
             {c.phone && <a className="btn ghost" href={`tel:${c.phone.replace(/\s+/g, '')}`}>Call {c.phone}</a>}
-            {c.email && <a className="btn ghost" href={`mailto:${c.email}?subject=${encodeURIComponent(`RMA ${v.ticketNo}`)}`}>Email {c.name || 'us'}</a>}
+            {c.email && <a className="btn ghost" href={`mailto:${c.email}?subject=${encodeURIComponent(`${v.noun || 'RMA'} ${v.ticketNo}`)}`}>Email {c.name || 'us'}</a>}
           </div>
         </div>
       )}

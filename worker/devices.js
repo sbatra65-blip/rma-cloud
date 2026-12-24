@@ -122,6 +122,9 @@ export const deviceMethods = {
     // Conversions / upgrades done on this printer (model change, new head, RFID…).
     let conversions = [];
     try { conversions = this.convForSerial(key); } catch { /* none */ }
+    // Paid (out-of-warranty) repairs on this device; they are not counted as RMAs.
+    let paid = [];
+    if (user?.modules?.includes('paidrepairs')) { try { paid = this.paidForSerial(key); } catch { /* none */ } }
     const parts = {};
     for (const t of tickets) {
       const p = String(t.faulty_part || 'Not set').trim();
@@ -151,6 +154,7 @@ export const deviceMethods = {
       tickets: tickets.map((t) => ({ ...t, days: days(t), head: isHeadPart(t.faulty_part), canReceive: RECEIVED_STAGES.includes(t.status) })),
       asPart,
       conversions,
+      paid,
       cover,
     };
   },
@@ -217,6 +221,11 @@ export const deviceMethods = {
         JOIN cp_batches b ON b.id = d.batch_id WHERE UPPER(REPLACE(d.serial_number, ' ', '')) LIKE ? LIMIT 30`, like)
         .filter((r) => !seen.has(String(r.serial).toUpperCase())).map((r) => ({ ...r, rmas: 0, last: null, category: null }));
     } catch { /* care packs off */ }
-    return [...rows, ...cp].slice(0, 30);
+    for (const r of cp) seen.add(String(r.serial).toUpperCase());
+    let paid = [];
+    if (user?.modules?.includes('paidrepairs')) {
+      try { paid = this.paidSearchSerials(key).filter((r) => !seen.has(String(r.serial).toUpperCase())).map((r) => ({ ...r, rmas: 0, last: null, category: null })); } catch { /* none */ }
+    }
+    return [...rows, ...cp, ...paid].slice(0, 30);
   },
 };

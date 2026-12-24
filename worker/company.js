@@ -7,6 +7,7 @@ import { migrateV5, trackMethods } from './track.js';
 import { backupMethods } from './backup.js';
 import { draftMethods } from './drafts.js';
 import { conversionMethods } from './conversions.js';
+import { paidMethods } from './paidrepairs.js';
 import { mailSenderMethods } from './mailsender.js';
 import { chaseMethods, migrateChase } from './chase.js';
 import { convZohoMethods } from './convzoho.js';
@@ -177,8 +178,8 @@ export class Company extends DurableObject {
   // Transactions that block deleting the company from the console (masters and settings do not count).
   transactionCounts() {
     const n = (t) => { try { return this.sql.exec(`SELECT COUNT(*) AS n FROM ${t}`).one().n; } catch { return 0; } };
-    const c = { rmas: n('tickets'), oemBatches: n('batches'), carePacks: n('cp_batches') };
-    return { ...c, total: c.rmas + c.oemBatches + c.carePacks };
+    const c = { rmas: n('tickets'), oemBatches: n('batches'), carePacks: n('cp_batches'), paidRepairs: n('paid_jobs') };
+    return { ...c, total: c.rmas + c.oemBatches + c.carePacks + c.paidRepairs };
   }
 
   // Console "Download data": every table as rows (secrets left out) plus the list of photos and files to fetch.
@@ -194,6 +195,7 @@ export class Company extends DurableObject {
       tables[n] = rows;
     }
     const photos = this.all('SELECT p.id, p.ticket_id, t.ticket_no, p.direction, p.name, p.mime, p.size, p.store FROM photos p LEFT JOIN tickets t ON t.id = p.ticket_id ORDER BY p.ticket_id');
+    try { photos.push(...this.paidPhotoFiles()); } catch { /* no paid repairs */ }
     let files = [];
     try { files = this.all('SELECT id, name, mime, size FROM files ORDER BY id'); } catch { /* none */ }
     // Care pack OEM invoice PDFs are kept beside their care pack, not in the files table.
@@ -203,7 +205,8 @@ export class Company extends DurableObject {
   backupFile(user, args) { return this.exportFile(args); }
   exportFile({ kind, id }) {
     if (kind === 'photo') {
-      const p = this.one('SELECT * FROM photos WHERE id = ?', id);
+      let p = this.one('SELECT * FROM photos WHERE id = ?', id);
+      if (!p) { try { p = this.one('SELECT * FROM paid_photos WHERE id = ?', id); } catch { /* no paid repairs */ } }
       if (!p) return null;
       return { mime: p.mime, store: p.store, bytes: p.store === 'db' ? this.readBytes(p.id, p.size) : null };
     }
@@ -494,6 +497,10 @@ export class Company extends DurableObject {
       draftCheck: 'edit', draftCreate: 'edit', draftPhotoPut: 'edit', draftPhotoGet: 'edit', draftList: 'edit', draftGet: 'edit',
       draftUpdate: 'edit', draftDelete: 'edit', draftCount: 'read', bulkPhotosSet: 'admin',
       draftConfigPhotos: 'edit', draftConfigSave: 'edit', configReadSet: 'admin',
+      // paid (out-of-warranty) repairs
+      paidList: 'read', paidGet: 'read', paidReport: 'read', paidPrinter: 'read', paidPhotoGet: 'read', paidRequests: 'edit', paidSerial: 'edit', paidCustomer: 'edit',
+      paidCreate: 'edit', paidUpdate: 'edit', paidEstimate: 'edit', paidEstimateMail: 'edit', paidEstimateSent: 'edit', paidStep: 'edit', paidPiInfo: 'edit', paidMakePi: 'edit',
+      paidAccept: 'edit', paidToDraft: 'edit', paidPhotoPut: 'edit', paidPhotoDelete: 'edit', paidTrackMail: 'edit', paidTrackSent: 'edit', paidDelete: 'manage',
       // printer conversions / upgrades
       convList: 'read', convGet: 'read', convSerialInfo: 'read', convCheck: 'edit', convSave: 'edit', convZohoItems: 'edit', convZohoSerials: 'edit', convZohoPlan: 'edit', convZohoPost: 'admin', wrSettings: 'admin', wrSave: 'admin', wrSyncNow: 'admin', wrScheduled: 'system', wrCheck: 'edit', wrCustomerDevices: 'edit', zohoCustomerSearch: 'edit', zohoCustomerImport: 'edit', oemMailSettings: 'admin', oemMailSave: 'admin', oemMailLog: 'edit', oemMailCheckNow: 'edit', oemMailStatus: 'edit', oemMailAssign: 'edit', oemMailRun: 'system', dcReadNow: 'edit', dcReadRun: 'system', dcReadSettings: 'read', dcReadSave: 'admin', digestSettings: 'admin', repairSettings: 'admin', repairContacts: 'admin', repairSave: 'admin', repairPurge: 'system', digestSave: 'admin', digestBuild: 'system', digestSent: 'system', jobFailed: 'system', digestTest: 'admin', dcReadNotifyTo: 'system', autoChangeList: 'edit', autoChangeUndo: 'admin', assistStatus: 'read', assistSettings: 'admin', assistSave: 'admin', assistBegin: 'read', assistResolve: 'read', assistDone: 'read', convZohoRefresh: 'edit', convZohoRequest: 'edit', convZohoCancel: 'edit', zwbSettings: 'read', zwbSave: 'admin', zwbLocations: 'admin', convVendorAdd: 'edit', reportData: 'manage', reportNow: 'manage', dashCharts: 'read', reportSettingsSave: 'admin', reportMonthlyMail: 'system',
       convEmailDefaults: 'edit', convEmailBuild: 'edit', convEmailRecord: 'edit', convAck: 'edit', convDelete: 'manage',
@@ -1609,4 +1616,4 @@ export function parseLooseDate(v) {
   return { date, ms };
 }
 
-Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods, oemMailMethods, shipReadMethods, warrantyMethods, reportsMethods, digestMethods, repairMethods);
+Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods, oemMailMethods, shipReadMethods, warrantyMethods, reportsMethods, digestMethods, repairMethods, paidMethods);

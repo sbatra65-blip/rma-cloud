@@ -142,7 +142,7 @@ export const trackMethods = {
   // ----- public (no login): the Worker checks the token / rate limits before calling -----
   trackView({ token, companyName }) {
     const t = this.one('SELECT * FROM tickets WHERE track_token = ?', String(token));
-    if (!t) return null;
+    if (!t) return this.paidTrackView({ token, companyName });
     return { ...this.trackSummary(t), centre: this.centreProfile(companyName) };
   },
   // "Check status" by RMA number: returns where to email the link (never shown to the person asking).

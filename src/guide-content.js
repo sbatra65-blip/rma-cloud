@@ -190,6 +190,21 @@ export const GUIDE = [
     ],
   },
   {
+    id: 'paid-repairs', title: '7c. Paid repairs (out of warranty)',
+    blocks: [
+      ['p', 'When a printer is out of warranty and the customer pays, record the job under Paid repairs. It gets its own number and its own reports, and is never counted as a warranty RMA.'],
+      ['steps', [
+        'Open Paid repairs → New paid repair. Type the serial and press Check printer, or type the GSTIN and press Check customer in Zoho. A printer already in your records is not added again.',
+        'Write what you found, add the parts and the service charge with rates, and send the estimate.',
+        'Record how the customer approved: PO, email, WhatsApp or signed estimate. The repair is locked until then.',
+        'Write every activity on the printer, then mark it ready.',
+        'Press Make PI in Zoho. A customer not yet in Zoho Books is added with the PI, after you confirm the details.',
+        'Record payments, add the invoice number and mark it delivered. A refused estimate is closed as Returned unrepaired.',
+      ]],
+      ['tip', 'Making a PI needs a one-time new Zoho connection from Settings → Zoho Books, because the older connection can only read.'],
+    ],
+  },
+  {
     id: 'conversions', title: '7b. Printer conversions and upgrades',
     blocks: [
       ['p', 'When a printer is changed after sale — converted to another model, given a higher-resolution head, fitted with an RFID module, or parts added or removed — record it under Conversions and send the details to the OEM in one go.'],

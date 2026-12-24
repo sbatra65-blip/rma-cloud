@@ -405,6 +405,8 @@ export const repairMethods = {
       now, `Customer: ${s.name}`, now, `Customer: ${s.name}`, ref, s.name, s.email, s.phone, s.company, s.problem, cover.text, flags.join(' · ') || null,
       payHere ? String(feeEach) : null, payHere ? utr || null : null, s.gstin || null, fullAddress(s) || null, s.consent ? 'yes' : null);
       const draftId = this.one('SELECT last_insert_rowid() AS id').id;
+      // Out of cover or not in our records: a paid repair, not a warranty RMA (worker/paidrepairs.js).
+      if (cover.kind === 'ended' || cover.kind === 'notfound') this.sql.exec("UPDATE rma_drafts SET route = 'paid' WHERE id = ?", draftId);
       // The payment screenshot goes with the first printer that pays the fee.
       if (payHere && shots.length && !out.some((o) => o.paid)) {
         shots.forEach((f, i) => this.sql.exec('INSERT INTO rma_draft_photos (id, draft_id, name, mime, size, store, seq, added_at) VALUES (?,?,?,?,?,?,?,?)',
@@ -418,7 +420,7 @@ export const repairMethods = {
         });
         this.sql.exec('DELETE FROM repair_files WHERE token_hash = ? AND grp = ?', s.token_hash, it.group);
       }
-      out.push({ serial: it.sn, model: g.model || cover.model || '', status: cover.text, draftId, paid: payHere ? feeEach : 0 });
+      out.push({ serial: it.sn, model: g.model || cover.model || '', status: cover.text, draftId, paid: payHere ? feeEach : 0, route: cover.kind === 'ended' || cover.kind === 'notfound' ? 'paid' : 'rma' });
     }
     this.sql.exec(`INSERT INTO repair_requests (ref, at, email, name, phone, company, problem, printers, serials, gstin, address, city, state, pin, consent)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, ref, now, s.email, s.name, s.phone, s.company, s.problem, out.length, out.map((x) => x.serial).join(','),

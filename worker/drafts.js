@@ -41,11 +41,13 @@ export const draftMethods = {
       id TEXT PRIMARY KEY, draft_id INTEGER NOT NULL, name TEXT, mime TEXT NOT NULL, size INTEGER NOT NULL, store TEXT NOT NULL,
       seq INTEGER NOT NULL, added_at INTEGER NOT NULL)`);
     this.sql.exec('CREATE INDEX IF NOT EXISTS rma_draft_photos_draft ON rma_draft_photos(draft_id)');
-    for (const c of ['photo_skip', 'config_json']) {
+    for (const c of ['photo_skip', 'config_json', 'route']) {
       try { this.sql.exec(`ALTER TABLE rma_drafts ADD COLUMN ${c} TEXT`); } catch { /* already there */ }
     }
     this._draftsReady = true;
   },
+  // Website requests for printers out of cover (route = 'paid') show under Paid repairs, when the company has that module.
+  draftOnly(user) { return user?.modules?.includes('paidrepairs') ? "WHERE COALESCE(route, '') != 'paid'" : ''; },
   bulkOn() {
     return this.one("SELECT value FROM meta WHERE key = 'set:bulk_photos'")?.value !== '0';
   },
@@ -176,18 +178,19 @@ export const draftMethods = {
   draftList(user) {
     this.draftsGuard(user);
     const r2 = this.draftPurgeOld();
-    const rows = this.all('SELECT * FROM rma_drafts ORDER BY created_at, id LIMIT 500');
+    const rows = this.all(`SELECT * FROM rma_drafts ${this.draftOnly(user)} ORDER BY created_at, id LIMIT 500`);
     return { drafts: rows.map((d) => this.draftView(d)), keepDays: DRAFT_KEEP_DAYS, parts: DRAFT_PARTS, r2Photos: r2 };
   },
   draftCount(user) {
-    if (!this.bulkOn() || user?.role === 'Viewer' || user?.bulkPhotos === false) return { n: 0, on: false };
+    const paid = user?.role !== 'Viewer' && user?.modules?.includes('paidrepairs') ? this.paidRequestCount() : 0;
+    if (!this.bulkOn() || user?.role === 'Viewer' || user?.bulkPhotos === false) return { n: 0, on: false, paid };
     this.draftsReady();
-    return { n: this.one('SELECT COUNT(*) AS n FROM rma_drafts').n, on: true };
+    return { n: this.one(`SELECT COUNT(*) AS n FROM rma_drafts ${this.draftOnly(user)}`).n, on: true, paid };
   },
   draftGet(user, { id }) {
     this.draftsGuard(user);
     const d = this.draftRow(id);
-    const next = this.one('SELECT id FROM rma_drafts WHERE id != ? ORDER BY created_at, id LIMIT 1', d.id);
+    const next = this.one(`SELECT id FROM rma_drafts ${this.draftOnly(user) || 'WHERE 1 = 1'} AND id != ? ORDER BY created_at, id LIMIT 1`, d.id);
     return { draft: this.draftView(d), nextId: next?.id || null, parts: DRAFT_PARTS };
   },
   draftUpdate(user, { id, faulty_part, photo_order, photo_skip }) {

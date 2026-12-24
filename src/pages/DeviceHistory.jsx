@@ -43,7 +43,7 @@ function Search() {
                 <span className="mono">{r.serial}</span>
                 <span className="muted small">{[r.category, r.model, r.customer].filter(Boolean).join(' · ') || '—'}</span>
               </span>
-              <span className={`pill ${r.rmas ? '' : 'ok'}`}>{r.rmas ? `${r.rmas} RMA${r.rmas === 1 ? '' : 's'}` : 'Care pack, no RMA'}</span>
+              <span className={`pill ${r.rmas || r.paid ? '' : 'ok'}`}>{r.rmas ? `${r.rmas} RMA${r.rmas === 1 ? '' : 's'}` : r.paid ? `${r.paid} paid repair${r.paid === 1 ? '' : 's'}` : 'Care pack, no RMA'}</span>
             </Link>
           ))}
         </div>
@@ -120,6 +120,18 @@ function History({ sn, user }) {
               <Link to={`/conversions/${c.id}`} className="mono">{c.conv_no}</Link> · {fmtDate(c.done_date)} · <b>{c.model_from}{c.model_to ? ` → ${c.model_to}` : ''}</b>
               {c.parts.map((x, i) => <span key={i}> · {x.part} {x.action.toLowerCase()}{x.old_sn ? ` ${x.old_sn}${x.old_spec ? ` (${x.old_spec})` : ''}` : ''}{x.new_sn ? ` → ${x.new_sn}${x.new_spec ? ` (${x.new_spec})` : ''}` : ''}</span>)}
               {c.vendor_name ? <span className="muted"> · bought from {c.vendor_name}{c.purchase_invoice_no ? ` (${c.purchase_invoice_no})` : ''}</span> : null}
+            </div>
+          ))}
+        </section>
+      )}
+
+      {d.paid?.length > 0 && (
+        <section className="panel" style={{ marginBottom: 14 }}>
+          <h2>Paid repairs</h2>
+          {d.paid.map((j) => (
+            <div key={j.id} className="small" style={{ marginBottom: 6 }}>
+              <Link to={`/paid-repairs/${j.id}`} className="mono">{j.job_no}</Link> · {fmtDate(j.opened_on)} · <b>{j.problem || 'Paid repair'}</b> · {j.status_label}
+              {j.parts.length ? <span> · {j.parts.join(', ')}</span> : null}{j.acts.length ? <span className="muted"> · {j.acts.map((a) => a.what).join('; ')}</span> : null}
             </div>
           ))}
         </section>

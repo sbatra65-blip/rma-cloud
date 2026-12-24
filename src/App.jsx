@@ -31,6 +31,7 @@ import Legal from './pages/Legal.jsx';
 import Guide from './pages/Guide.jsx';
 import BulkPhotos, { Drafts } from './pages/BulkPhotos.jsx';
 import Conversions, { ConversionDetail, ConversionForm } from './pages/Conversions.jsx';
+import PaidRepairs, { PaidDetail, PaidNew, PaidPrinter } from './pages/PaidRepairs.jsx';
 import { helpFor } from './help.js';
 import AppRefresh from './refresh.jsx';
 
@@ -58,6 +59,7 @@ function Shell() {
   const [boot, setBoot] = useState(null);
   const [reminderCount, setReminderCount] = useState(0);
   const [draftCount, setDraftCount] = useState(0);
+  const [paidCount, setPaidCount] = useState(0);
   const [helpOpen, setHelpOpen] = useState(false);
   const phaseRef = useRef('loading');
   phaseRef.current = state.phase;
@@ -69,7 +71,7 @@ function Shell() {
   }, []);
   const refreshReminders = useCallback(() => {
     get('/api/reminders').then((r) => setReminderCount(r.items.length + (r.carePack?.length || 0))).catch(() => {});
-    get('/api/drafts/count').then((r) => setDraftCount(r.n || 0)).catch(() => {});
+    get('/api/drafts/count').then((r) => { setDraftCount(r.n || 0); setPaidCount(r.paid || 0); }).catch(() => {});
   }, []);
 
   const signOut = useCallback(async (reason) => {
@@ -136,6 +138,10 @@ function Shell() {
   else if ((m = route.match(/^\/rma\/(\d+)\/edit$/)) && can.edit(user)) page = <RmaForm {...common} id={m[1]} key={`e${m[1]}`} />;
   else if ((m = route.match(/^\/rma\/(\d+)$/))) page = <RmaDetail {...common} id={m[1]} key={m[1]} />;
   else if ((route === '/batches' || route.startsWith('/batches/')) && has('batches')) page = <Batches {...common} code={route.split('/')[2]} key={route} />;
+  else if (route === '/paid-repairs' && has('paidrepairs')) page = <PaidRepairs {...common} />;
+  else if (route === '/paid-repairs/new' && has('paidrepairs') && can.edit(user)) page = <PaidNew {...common} key={path} />;
+  else if (has('paidrepairs') && (m = route.match(/^\/paid-repairs\/printer\/([^/]+)$/))) page = <PaidPrinter {...common} sn={decodeURIComponent(m[1])} key={`pp${m[1]}`} />;
+  else if (has('paidrepairs') && (m = route.match(/^\/paid-repairs\/(\d+)$/))) page = <PaidDetail {...common} id={m[1]} key={`pd${m[1]}`} />;
   else if (route === '/conversions' && has('conversions')) page = <Conversions {...common} />;
   else if (route === '/conversions/new' && has('conversions') && can.edit(user)) page = <ConversionForm {...common} key="cnew" />;
   else if (has('conversions') && (m = route.match(/^\/conversions\/(\d+)\/edit$/)) && can.edit(user)) page = <ConversionForm {...common} id={m[1]} key={`ce${m[1]}`} />;
@@ -167,6 +173,7 @@ function Shell() {
     { to: '/rma', icon: 'ticket', label: 'RMAs' },
     bulk && { to: '/rma/bulk', icon: 'camera', label: 'Bulk from photos' },
     bulk && { to: '/drafts', icon: 'edit', label: 'Draft RMAs', count: draftCount },
+    has('paidrepairs') && { to: '/paid-repairs', icon: 'card', label: 'Paid repairs', count: paidCount },
     has('batches') && { to: '/batches', icon: 'truck', label: 'OEM batches' },
     has('carepack') && { to: '/care-packs', icon: 'shield', label: 'Care packs' },
     has('conversions') && { to: '/conversions', icon: 'printer', label: 'Conversions' },
@@ -252,6 +259,7 @@ function More({ user, boot, onLogout }) {
     bulk && ['/rma/bulk', 'camera', 'Bulk from photos', 'Upload zips of photos named with printer serials — one draft RMA each'],
     bulk && ['/drafts', 'edit', 'Draft RMAs', 'Check each draft and accept it as an RMA'],
     boot?.settings?.oem_mail && can.edit(user) && ['/oem-emails', 'mail', 'OEM emails', 'OEM case emails read every hour and the RMAs they updated'],
+    has('paidrepairs') && ['/paid-repairs', 'card', 'Paid repairs', 'Out-of-warranty jobs: estimate, approval, PI, payment and reports'],
     has('batches') && ['/batches', 'truck', 'OEM batches', 'Dispatch RMAs to the OEM together, packing list'],
     has('conversions') && ['/conversions', 'printer', 'Conversions', 'Printer upgrades — model, head resolution, RFID — and the OEM email'],
     has('carepack') && ['/care-packs', 'shield', 'Care packs', 'Printers sold with care packs, OEM PO, OEM invoice, payment'],

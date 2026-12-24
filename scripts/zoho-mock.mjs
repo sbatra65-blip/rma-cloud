@@ -9,6 +9,7 @@ const items = [
   { item_id: '2003', name: 'PRINTRONIX PRINTHEAD ASSY,T6000e,4IN,203 DPI, # P220354-001', sku: 'P220354-001', track_serial_number: true },
   { item_id: '2002', name: 'RFID Module for T6000, FIELD KIT,INT RFID,4IN,T6e Part P220382-901', sku: 'P220382-901', track_serial_number: true },
 ];
+items.push({ item_id: '3001', name: 'Repair Charges', sku: 'Repair Charges', track_serial_number: false });
 const serials = {
   1001: ['T6EV3422506097', 'T6EV3422511084', 'T6EV3422603072'],
   2001: ['1T264101836', '1T264101817', '1T264101834'],
@@ -30,6 +31,11 @@ const CONTACTS = [
   { contact_id: '6002', contact_name: 'Verma Retail Pvt Ltd', company_name: 'Verma Retail Pvt Ltd', gst_no: '07ABCDE1234F1Z5', email: 'it@verma.example', mobile: '9810000000',
     billing_address: { address: '12 Market Road', city: 'New Delhi', state: 'Delhi', zip: '110001', country: 'India' }, contact_persons: [{ first_name: 'Ravi', last_name: 'Verma', email: 'ravi@verma.example', mobile: '9810000001', is_primary_contact: true }] },
 ];
+// Paid repairs: a customer found by GSTIN, a vendor with a near-match, taxes, PIs (estimates) and customers made by the app.
+CONTACTS.push({ contact_id: '6010', contact_name: 'Sample Garments LLP', company_name: 'Sample Garments LLP', contact_type: 'customer', gst_no: '09AAAPX0001A1ZH', email: 'accounts@garments.example', mobile: '9800000010',
+  billing_address: { address: 'Plot 0, Sample Road', city: 'Noida', state: 'Uttar Pradesh', zip: '201301', country: 'India' }, contact_persons: [{ first_name: 'Rakesh', last_name: '', email: 'rakesh@garments.example', mobile: '9800000011', is_primary_contact: true }] });
+CONTACTS.push({ contact_id: '6011', contact_name: 'Sample Garments LLP (vendor)', company_name: 'Sample Garments LLP', contact_type: 'vendor', gst_no: '09AAAPX0001A1ZH', billing_address: {} });
+const estimates = []; const state = { noPiScope: false, failPi: false, delay: 0 };
 http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -42,7 +48,32 @@ http.createServer((req, res) => {
     return;
   }
   if (u.pathname.startsWith('/__')) { /* test helpers below */ } else if (req.headers.authorization !== 'Zoho-oauthtoken tok') return send(401, { code: 57, message: 'Invalid OAuth token' });
-  if (u.pathname.startsWith('/books/v3/organizations/')) return send(200, { code: 0, organization: { name: 'Mock Org' } });
+  if (u.pathname.startsWith('/books/v3/organizations/')) return send(200, { code: 0, organization: { name: 'Mock Org', address: { state: 'Delhi', state_code: 'DL' } } });
+  if (u.pathname === '/__pi') { for (const k of Object.keys(state)) if (u.searchParams.has(k)) state[k] = Number(u.searchParams.get(k)); return send(200, { estimates, contacts: CONTACTS, state }); }
+  if (u.pathname === '/books/v3/settings/taxes') return send(200, { code: 0, taxes: [{ tax_id: 't5', tax_percentage: 5, tax_specification: 'intra' }, { tax_id: 'gst18', tax_percentage: 18, tax_specification: 'intra' }, { tax_id: 'igst18', tax_percentage: 18, tax_specification: 'inter' }] });
+  if (/^\/books\/v3\/(estimates|contacts)/.test(u.pathname) && (req.method === 'POST' || u.pathname.includes('estimates')) && state.noPiScope) return send(401, { code: 57, message: 'You are not authorized to perform this operation' });
+  if (u.pathname === '/books/v3/contacts' && req.method === 'POST') {
+    let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+      const c = JSON.parse(b);
+      if (CONTACTS.some((x) => x.contact_name.toLowerCase() === c.contact_name.toLowerCase())) return send(400, { code: 3062, message: `The customer "${c.contact_name}" already exists.` });
+      const n = { ...c, contact_id: String(6100 + CONTACTS.length) }; CONTACTS.push(n);
+      return send(201, { code: 0, contact: n });
+    });
+    return;
+  }
+  if (u.pathname === '/books/v3/estimates' && req.method === 'POST') {
+    let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => setTimeout(() => {
+      const e = JSON.parse(b);
+      if (state.failPi === 1) return send(500, { code: 9, message: 'Zoho is busy' });
+      const sub = e.line_items.reduce((s, l) => s + l.rate * l.quantity, 0);
+      const x = { ...e, estimate_id: `e${estimates.length + 1}`, estimate_number: `PI-TEST-${String(estimates.length + 1).padStart(4, '0')}`, status: 'draft', sub_total: sub, total: Math.round(sub * 1.18) };
+      estimates.push(x);
+      return state.failPi === 2 ? send(502, { code: 9, message: 'Answer lost' }) : send(201, { code: 0, estimate: x });
+    }, state.delay));
+    return;
+  }
+  if (u.pathname === '/books/v3/estimates') return send(200, { code: 0, estimates: estimates.filter((e) => e.reference_number === u.searchParams.get('reference_number')) });
+  { const mm = u.pathname.match(/^\/books\/v3\/estimates\/(\w+)$/); if (mm) { const e = estimates.find((x) => x.estimate_id === mm[1]); return e ? send(200, { code: 0, estimate: e }) : send(404, { code: 5, message: 'Not found' }); } }
   // Books: delivery challans (RMA replacements sent to customers)
   if (u.pathname === '/books/v3/deliverychallans') {
     const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
@@ -86,7 +117,9 @@ http.createServer((req, res) => {
     if (mm) { const i = INVOICES.find((x) => x.invoice_id === mm[1]); return i ? send(200, { code: 0, invoice: i }) : send(404, { code: 5, message: 'Invoice not found' }); } }
   if (u.pathname === '/books/v3/contacts') {
     const q = (u.searchParams.get('search_text') || '').toLowerCase();
-    return send(200, { code: 0, contacts: CONTACTS.filter((c) => c.contact_name.toLowerCase().includes(q)).map((c) => ({ contact_id: c.contact_id, contact_name: c.contact_name, company_name: c.company_name, email: c.email, mobile: c.mobile })) });
+    const cn = (u.searchParams.get('contact_name') || '').toLowerCase(); const ty = u.searchParams.get('contact_type');
+    return send(200, { code: 0, contacts: CONTACTS.filter((c) => (!ty || (c.contact_type || 'customer') === ty) && (cn ? c.contact_name.toLowerCase() === cn : c.contact_name.toLowerCase().includes(q) || (!ty && q.length > 9 && String(c.gst_no || '').toLowerCase().slice(0, 9) === q.slice(0, 9))))
+      .map((c) => ({ contact_id: c.contact_id, contact_name: c.contact_name, company_name: c.company_name, contact_type: c.contact_type || 'customer', gst_no: c.gst_no, email: c.email, mobile: c.mobile, status: 'active' })) });
   }
   { const mm = u.pathname.match(/^\/books\/v3\/contacts\/(\d+)$/);
     if (mm) { const c = CONTACTS.find((x) => x.contact_id === mm[1]); return c ? send(200, { code: 0, contact: c }) : send(404, { code: 5, message: 'Contact not found' }); } }

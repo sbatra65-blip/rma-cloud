@@ -254,6 +254,17 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
   const sameMachine = editing ? [] : [...new Map(Object.values(dups).flatMap((d) => d?.sameMachine || []).map((t) => [t.id, t])).values()]
     .filter((t) => !blocked.some((p) => dups[p.key].blocks.some((b) => b.ticket.id === t.id)));
   const expired = cover && cover.expired;
+  // Out of cover: offer a paid repair with what is already typed (Paid repairs module).
+  const paidOn = !editing && (user.company.modules || []).includes('paidrepairs') && f.printer_sn.trim().length >= 4;
+  const uncovered = expired || (wrOn && cover === false && wr && wr.found && wr.cover && !wr.cover.ok);
+  const startPaid = async () => {
+    try {
+      if (draft) { const r = await post(`/api/paid-repairs/requests/${draft.id}/accept`); toast(`${r.job_no} started`); navigate(`/paid-repairs/${r.id}`); return; }
+      sessionStorage.setItem('paid-prefill', JSON.stringify({ sn: f.printer_sn, customer: f.customer_company || '', person: f.customer_contact_name || '', phone: f.customer_phone || '', email: f.customer_email || '',
+        address: f.customer_address || '', city: f.customer_city || '', state: f.customer_state || '', pin: f.customer_postal || '', model: f.printer_model || '', problem: p0.failure_description || f.failure_description || '' }));
+      navigate('/paid-repairs/new');
+    } catch (e) { toast(e.message, true); }
+  };
   const notInCarePack = cover === false;
 
   async function submit(e) {
@@ -497,6 +508,8 @@ export default function RmaForm({ user, boot, reloadBoot, id, onChange }) {
           <Field label="Delivery to user date" error={errors.delivery_to_user_date}><input type="date" max={todayISO()} value={f.delivery_to_user_date} onChange={set('delivery_to_user_date')} /></Field>
         </div>
         <CoverNote cover={cover} />
+        {paidOn && uncovered && <div className="cfgpanel small"><div className="spread" style={{ gap: 10, flexWrap: 'wrap' }}><span><b>The customer can still get it repaired.</b> Start a paid repair with these details.</span>
+          <button type="button" className="btn primary small" onClick={startPaid}>Start paid repair</button></div></div>}
         {wrOn && cover === false && f.printer_sn.trim().length >= 4 && <WarrantyBox enforced={wrEnforced} wr={wr} inv={wrInv} setInv={setWrInv} onCheck={() => checkWarranty(wrInv)} damage={damage} setDamage={setDamage} tc={tc} setTc={setTc} isHead={/head|tph/i.test(p0.faulty_part || '')}
           bluebird={!!wr?.cover?.bluebird || /blue\s*bird|bluebird|EF\d{3}|VF\d{3}|S\d{2}/i.test(f.printer_model || '')}
           customerSet={!!f.customer_id} onUseCustomer={async () => {

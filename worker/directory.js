@@ -19,12 +19,12 @@ const INVITE_DAYS = 7;
 
 export const ROLES = ['Admin', 'Manager', 'Technician', 'Viewer'];
 // Optional parts of the app a service provider can switch on or off per company. RMA itself is always on.
-export const MODULES = ['carepack', 'zoho', 'batches', 'import', 'reports', 'conversions', 'repair'];
+export const MODULES = ['carepack', 'zoho', 'batches', 'import', 'reports', 'conversions', 'paidrepairs', 'repair'];
 // Paid add-ons: never switched on by default (not for new companies, trials or companies with no module list).
 export const ADDON_MODULES = ['repair'];
 const BASE_MODULES = MODULES.filter((m) => !ADDON_MODULES.includes(m));
 // Modules added after companies already exist: on for them unless switched off ("-name" in the stored list).
-export const NEW_MODULES = ['conversions'];
+export const NEW_MODULES = ['conversions', 'paidrepairs'];
 const COMPANY_COLS = [
   ['contact_name', 'TEXT'], ['contact_email', 'TEXT'], ['contact_phone', 'TEXT'], ['address', 'TEXT'], ['gstin', 'TEXT'], ['notes', 'TEXT'],
   ['max_users', 'INTEGER NOT NULL DEFAULT 0'], ['max_concurrent', 'INTEGER NOT NULL DEFAULT 0'], ['valid_until', 'TEXT'], ['modules', 'TEXT'],
@@ -1228,7 +1228,7 @@ export class Directory extends DurableObject {
     // Companies with RMAs, batches or care packs are kept, except a trial whose 60-day data period has passed.
     const purge = c.plan === 'trial' && c.valid_until && todayIST() > addDays(c.valid_until, TRIAL.retainDays);
     if (tx?.total && !purge) {
-      const parts = [[tx.rmas, 'RMA'], [tx.oemBatches, 'OEM batch'], [tx.carePacks, 'care pack']].filter(([n]) => n).map(([n, w]) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'}`);
+      const parts = [[tx.rmas, 'RMA'], [tx.oemBatches, 'OEM batch'], [tx.carePacks, 'care pack'], [tx.paidRepairs, 'paid repair']].filter(([n]) => n).map(([n, w]) => `${n} ${w}${n === 1 ? '' : w.endsWith('h') ? 'es' : 's'}`);
       throw new AuthError(409, `${parts.join(', ')} recorded. A company with transactions cannot be deleted; suspend it instead.`, { code: 'has_transactions', transactions: tx });
     }
     if (c.active && !purge) throw new AuthError(409, 'Suspend the company first. Only a suspended company can be deleted.');
@@ -1308,7 +1308,7 @@ export class Directory extends DurableObject {
     const home = !!this.repairHome && String(c.code).toUpperCase() === this.repairHome;
     // The sign-in screen card only for a company the console picked (Console → Sign-in page), never for the home fallback.
     const pinned = !s && this.one("SELECT value FROM meta WHERE key = 'repair:main'")?.value === c.id;
-    return { id: c.id, name: c.name, code: c.code, slug: s ? c.code.toLowerCase() : '', home, pinned };
+    return { id: c.id, name: c.name, code: c.code, slug: s ? c.code.toLowerCase() : '', home, pinned, paid: this.modulesOf(c).includes('paidrepairs') };
   }
   // Bank / UPI details shown to companies on the trial banner, read-only screen and locked login.
   consolePaymentGet() { return { payment: this.paymentInfo() || {}, trial: TRIAL }; }

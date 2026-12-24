@@ -16,6 +16,7 @@ const MODULE_INFO = {
   import: ['Import', 'Bring in old RMAs and customers from Excel / CSV'],
   reports: ['Reports', 'Filter RMAs and export to Excel'],
   conversions: ['Conversions', 'Printer upgrades (model, head resolution, RFID, parts) and the OEM email'],
+  paidrepairs: ['Paid repairs', 'Out-of-warranty jobs with estimate, approval, PI, payment and their own reports'],
   repair: ['Customer repair page (paid add-on)', 'Customers upload photos / one ZIP per printer without a login; each printer becomes a draft RMA. Off unless ticked.'],
 };
 const ALL_MODULES = Object.keys(MODULE_INFO);
