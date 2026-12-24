@@ -54,6 +54,7 @@
     "REPAIR_HOME_ALIASES": "INF",
     "REPAIR_HOME_PATCH": "{\"id\":\"helpto-2612\",\"fee\":0,\"video\":\"SL2fjsFjJL4\",\"helpTo\":\"jagdish@infinitesolutions.co.in\"}",
     "HELP_BOOKING_SITES": "infinitesolutions.co.in,buytscprinters.com",
+    "HELP_BOOKING_PHONE": "+91 93110 11467",
     "REPAIR_HOME_DEFAULTS": "{\"notify\":\"sanjay@infinitesolutions.co.in,jagdish@infinitesolutions.co.in\",\"fee\":0,\"gst\":18,\"upi\":\"9311011467@hdfc\",\"payee\":\"INFINITE SOLUTIONS\"}"
     // Optional (set in the Cloudflare dashboard; keep_vars stops deploys wiping them):
     //   MAIL_FROM     e.g. "TrackMyRMA <noreply@trackmyrma.com>" — sender on your

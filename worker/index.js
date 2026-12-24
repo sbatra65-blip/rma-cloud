@@ -2012,7 +2012,44 @@ ${row('City', d.city)}${row('Company', d.company)}${row('GSTIN', d.noGst ? 'No G
   const sent = [];
   for (const rcpt of to) sent.push(await companyMail(env, co.id, { to: rcpt, replyTo: d.email, subject, html: html(rcpt) }, { companyName: co.name }));
   if (!sent.some((x) => x.ok)) { console.error('help booking mail', sent.map((x) => x.error)); return reply({ error: 'We could not send your booking just now. Please call us.' }, 502); }
-  return reply({ ok: true });
+  // Confirmation to the customer. The booking already reached the help address, so a failure here never fails the booking.
+  // The form is public, so this mail carries no free text from the form (no problem text, no links) and is capped per address and per company.
+  let confirmed = false;
+  try {
+    await dcall(env, 'trackLimit', { ip: `help-confirm:${d.email}`, max: 3 });
+    await dcall(env, 'trackLimit', { ip: `help-confirm-all:${co.id}`, max: 60 });
+    const c = helpConfirmEmail(d, co.name, co.home ? String(env.HELP_BOOKING_PHONE || '') : '');
+    const r = await companyMail(env, co.id, { to: d.email, replyTo: to[0], subject: c.subject, html: c.html }, { companyName: co.name });
+    confirmed = !!r.ok;
+    if (!r.ok) console.error('help booking confirmation', r.error);
+  } catch (e) { console.error('help booking confirmation skipped', e?.message || e); }
+  return reply({ ok: true, confirmed });
+}
+
+// Customer copy of a website Book service booking. Only short, cleaned fields go in, so the form can't be used to mail
+// arbitrary text or links to strangers.
+function helpConfirmEmail(d, companyName, phone) {
+  const safe = (v, n) => { const x = String(v || '').replace(/[^\p{L}\p{M}\p{N} ()\/.,&+-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, n); return /https?|www\.|\.(com|in|net|org|io|ru|xyz)\b/i.test(x) ? '' : x; };
+  const first = safe(String(d.name || '').split(' ')[0], 30).replace(/[^\p{L}\p{M}]/gu, '');
+  const model = safe(d.model, 60), serial = safe(d.serial, 40), city = safe(d.city, 40), co = htmlEsc(companyName);
+  const hi = d.lang === 'Hindi';
+  const row = (k, v) => (v ? `<tr><td style="color:#666;padding-right:12px">${k}</td><td>${htmlEsc(v)}</td></tr>` : '');
+  const tel = phone ? htmlEsc(phone) : '';
+  const subject = hi ? `आपकी सर्विस बुकिंग मिल गई है – ${companyName}` : `We have received your service booking – ${companyName}`;
+  const body = hi
+    ? `<p>${first ? `नमस्ते ${htmlEsc(first)},` : 'नमस्ते,'}</p><p>Greetings!!</p>
+<p>${co} के साथ सर्विस बुक करने के लिए धन्यवाद। आपकी रिक्वेस्ट हमें मिल गई है, और हमारी सर्विस टीम जल्द आपसे संपर्क करेगी।</p>
+<table style="font-size:13px">${row('प्रिंटर मॉडल', model)}${row('सीरियल नंबर', serial)}${row('शहर', city)}</table>
+<p>कुछ और बताना हो तो इस ईमेल का जवाब दें${tel ? ` या ${tel} पर कॉल करें` : ''}।</p>
+<p style="color:#666;font-size:12px">अगर यह बुकिंग आपने नहीं की है, तो इस ईमेल को अनदेखा कर दें।</p>
+<p>धन्यवाद,<br>सर्विस टीम<br>${co}</p>`
+    : `<p>${first ? `Hi ${htmlEsc(first)},` : 'Hi,'}</p><p>Greetings!!</p>
+<p>Thank you for booking a service with ${co}. We have received your request, and our service team will contact you soon.</p>
+<table style="font-size:13px">${row('Printer model', model)}${row('Serial number', serial)}${row('City', city)}</table>
+<p>If you want to add anything, reply to this email${tel ? ` or call ${tel}` : ''}.</p>
+<p style="color:#666;font-size:12px">If you did not make this booking, you can ignore this email.</p>
+<p>Regards,<br>Service Team<br>${co}</p>`;
+  return { subject, html: `<div style="font-family:Arial,sans-serif;font-size:14px;color:#222">${body}</div>` };
 }
 
 async function repairRoute(request, env, ctx, url, path, method, client) {
