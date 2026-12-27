@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { watchForUpdates } from './update.js';
 
 // Keeps the installed app (Android/iPhone app and home-screen app) up to date:
 // - pull down at the top of the page to reload (installed app only; browsers have their own)
-// - checks for a newer version when the app comes back to the front and every 10 minutes,
-//   and shows a "New version — Refresh" bar instead of reloading by itself (nothing typed is lost).
+// - moves to a newer version by itself, with no message, when nothing typed can be lost (update.js)
 const installed = () => !!window.Capacitor || window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
-const scriptOf = (html) => (html.match(/<script[^>]+type="module"[^>]+src="([^"]+)"/) || html.match(/src="(\/assets\/[^"]+\.js)"/) || [])[1] || '';
 
 export async function reloadApp() {
   try {
@@ -18,31 +17,10 @@ export async function reloadApp() {
 }
 
 export default function AppRefresh() {
-  const [newer, setNewer] = useState(false);
   const [pull, setPull] = useState(0);
   const start = useRef(null);
-  const current = useRef('');
 
-  useEffect(() => {
-    const el = document.querySelector('script[type="module"][src]');
-    current.current = el ? new URL(el.src).pathname : '';
-    if (!current.current) return undefined;
-    let last = 0;
-    const check = async () => {
-      if (Date.now() - last < 60000) return;
-      last = Date.now();
-      try {
-        const r = await fetch('/', { cache: 'no-store', headers: { Accept: 'text/html' } });
-        const s = scriptOf(await r.text());
-        if (s && s !== current.current) setNewer(true);
-      } catch { /* offline */ }
-    };
-    const onVis = () => { if (document.visibilityState === 'visible') check(); };
-    document.addEventListener('visibilitychange', onVis);
-    const t = setInterval(check, 10 * 60000);
-    const first = setTimeout(check, 3000); // also right after the app opens (the phone app often resumes an old page)
-    return () => { document.removeEventListener('visibilitychange', onVis); clearInterval(t); clearTimeout(first); };
-  }, []);
+  useEffect(() => watchForUpdates(), []);
 
   useEffect(() => {
     if (!installed()) return undefined;
@@ -70,13 +48,6 @@ export default function AppRefresh() {
       {pull > 10 && (
         <div className="pull-refresh" style={{ transform: `translate(-50%, ${Math.min(pull, 90) - 40}px)` }} aria-hidden="true">
           <span style={{ transform: `rotate(${pull * 3}deg)` }}>⟳</span>{pull >= 90 ? 'Release to refresh' : 'Pull to refresh'}
-        </div>
-      )}
-      {newer && (
-        <div className="update-bar" role="status">
-          <span>A new version of TrackMyRMA is ready.</span>
-          <button type="button" className="btn small" onClick={reloadApp}>Refresh</button>
-          <button type="button" className="linkbtn" onClick={() => setNewer(false)} aria-label="Later">Later</button>
         </div>
       )}
     </>

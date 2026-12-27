@@ -1,6 +1,6 @@
 // Caches only the app shell (HTML, JS, CSS, fonts, icons). API data and files are never cached,
 // so nothing private stays on the device after you sign out.
-const CACHE = 'rma-shell-v12';
+const CACHE = 'rma-shell-v13';
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/login', '/manifest.webmanifest', '/icons/icon-192.png'])).then(() => self.skipWaiting()));
 });
@@ -12,7 +12,8 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/console')) return;
   if (e.request.mode === 'navigate') {
     // Offline: the app shell from /login ("/" can be the public landing page).
-    e.respondWith(fetch(e.request).catch(() => caches.match('/login')));
+    // no-cache: a tab or app that the browser restores would otherwise open an old saved page.
+    e.respondWith(fetch(e.request, { cache: 'no-cache' }).catch(() => fetch(e.request)).catch(() => caches.match('/login')));
     return;
   }
   if (/\.(js|css|woff2|png|svg|webmanifest)$/.test(url.pathname)) {

@@ -1,3 +1,5 @@
+import { startWork } from './update.js';
+
 // Builds a full backup ZIP in the browser: data.json, one CSV per table, and (optionally) every photo and file.
 const csv = (rows) => {
   if (!rows.length) return '';
@@ -11,7 +13,12 @@ const isPdf = (x) => x.mime === 'application/pdf' || /\.pdf$/i.test(x.name || ''
 const pdfName = (n) => (/\.pdf$/i.test(n) ? n : `${n}.pdf`);
 
 // photos / pdfs: include RMA photos, and every PDF (RMA PDFs and challans, care pack OEM invoices, OEM batch challans).
-export async function buildBackupZip({ dataUrl, fileUrl, photos = true, pdfs = true, onStep = () => {} }) {
+export async function buildBackupZip(options) {
+  const done = startWork();
+  try { return await build(options); } finally { done(); }
+}
+
+async function build({ dataUrl, fileUrl, photos = true, pdfs = true, onStep = () => {} }) {
   onStep('Reading data…');
   const res = await fetch(dataUrl, { credentials: 'same-origin' });
   const d = await res.json();

@@ -1,4 +1,5 @@
 import { isNativeApp, nativeSaveFile } from './native.js';
+import { startWork } from './update.js';
 // Small API client. The session lives in an HttpOnly cookie the page cannot read.
 export class ApiError extends Error {
   constructor(status, data) {
@@ -15,6 +16,14 @@ export function setSessionEndedHandler(fn) {
 }
 
 export async function api(method, path, body, { headers = {}, raw = false } = {}) {
+  // Saves, uploads and downloads must finish before the page may move to a newer version.
+  const done = raw || (method !== 'GET' && path !== '/api/session/ping') ? startWork() : null;
+  try {
+    return await send(method, path, body, headers, raw);
+  } finally { done?.(); }
+}
+
+async function send(method, path, body, headers, raw) {
   let res;
   const binary = body instanceof Blob || body instanceof ArrayBuffer;
   try {

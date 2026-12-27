@@ -1,4 +1,5 @@
 import { reloadApp } from './refresh.jsx';
+import { updateOnLink } from './update.js';
 import { Children, cloneElement, createContext, Fragment, isValidElement, useContext, useEffect, useId, useRef, useState } from 'react';
 import { post as apiPost } from './api.js';
 
@@ -40,6 +41,7 @@ export function Link({ to, children, ...rest }) {
   return (
     <a href={to} onClick={(e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+      if (updateOnLink(to)) return; // a newer version is live: load the page in full
       e.preventDefault();
       navigate(to);
     }} {...rest}>
