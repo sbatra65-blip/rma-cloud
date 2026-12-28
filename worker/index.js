@@ -438,7 +438,8 @@ async function handle(request, env, ctx) {
     ctx.waitUntil(flushCustomerNotices(env, user, url));
     return respond(r);
   }
-  if (path === '/api/reminders' && method === 'GET') return respond(await ccall(env, user, 'reminders'));
+  if (path === '/api/reminders' && method === 'GET') return respond(await ccall(env, user, 'reminders', { withMarks: true }));
+  if (path === '/api/reminders/mark' && method === 'POST') return respond(await ccall(env, user, 'reminderSetMark', await body(request)));
 
   if (path === '/api/rma' && method === 'GET') return respond(await ccall(env, user, 'listTickets', Object.fromEntries(url.searchParams)));
   if (path === '/api/rma' && method === 'POST') {

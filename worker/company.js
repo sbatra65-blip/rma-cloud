@@ -172,7 +172,7 @@ export class Company extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    ctx.blockConcurrencyWhile(async () => { this.migrate(); migrateChase(this.sql); migrateOemMail(this.sql); migrateShipRead(this.sql); migrateWarranty(this.sql); migrateCoverDates(this.sql); });
+    ctx.blockConcurrencyWhile(async () => { this.migrate(); migrateChase(this.sql); migrateOemMail(this.sql); migrateShipRead(this.sql); migrateWarranty(this.sql); migrateCoverDates(this.sql); migrateReminderMarks(this.sql); });
   }
 
   // Transactions that block deleting the company from the console (masters and settings do not count).
@@ -510,7 +510,7 @@ export class Company extends DurableObject {
       mailSenderGet: 'admin', mailSenderSave: 'admin', mailSenderRemove: 'admin',
       getSettings: 'read', saveSettings: 'admin', putTemplate: 'admin', deleteTemplate: 'admin', putLogo: 'admin', deleteLogo: 'admin', auditLog: 'admin',
       // system (cron)
-      reminderDigest: 'system', reminderRun: 'system', reminderMark: 'system', reminderPreview: 'admin',
+      reminderDigest: 'system', reminderRun: 'system', reminderMark: 'system', reminderPreview: 'admin', reminderSetMark: 'admin',
       // care pack (finer role checks inside each method)
       cpList: 'read', cpRegistry: 'read', cpGet: 'read', cpFindSerial: 'read', cpCustomers: 'read', cpSerials: 'read', cpPending: 'read',
       cpPoCandidates: 'read', cpGetPdf: 'read', cpDraftGet: 'read', cpOverrideLog: 'read',
@@ -1141,7 +1141,7 @@ export class Company extends DurableObject {
       counts, open: openRows.length, ages, closedThisMonth, createdThisMonth,
       avgCloseDays: avgClose ? Math.round(avgClose / 86400000) : null,
       recent, topParts,
-      reminders: this.reminders(user).items.length + this.cpReminders().length,
+      reminders: (({ items, carePack }) => items.length + carePack.length)(this.reminders(user)),
       ...this.workQueue(user),
       carePack: this.cpDashboard(),
       batchReady: counts.OEM_RMA_RECEIVED,
@@ -1176,7 +1176,36 @@ export class Company extends DurableObject {
   }
 
   // ---------- Reminders (Reminders.razor) ----------
-  reminders(user) {
+  // Admin marks on reminders: 'read' (seen, left off emails and counts) or 'mute' (do not remind again).
+  // Keyed by RMA/care pack + reminder step, so a mark ends by itself when the item moves to another step.
+  reminderMarks() {
+    const m = new Map();
+    for (const r of this.all('SELECT key, state, by_name, at FROM reminder_marks')) m.set(r.key, r);
+    return m;
+  }
+
+  reminderSetMark(user, { keys, state } = {}) {
+    if (user.role !== 'Admin') throw httpError(403, 'Only Admins can mark reminders.');
+    if (!['read', 'mute', 'clear'].includes(state)) throw httpError(400, 'Choose read, mute or clear.');
+    const list = [...new Set((Array.isArray(keys) ? keys : []).map(String))].filter((k) => REMINDER_KEY_RE.test(k)).slice(0, 500);
+    if (!list.length) throw httpError(400, 'Select at least one reminder.');
+    const r = this.reminders(user, { withMarks: true });
+    const known = new Map([...r.items, ...r.carePack, ...r.marked].map((i) => [i.key, i]));
+    let n = 0;
+    for (const k of list) {
+      const i = known.get(k);
+      if (state === 'clear') { n += this.sql.exec('DELETE FROM reminder_marks WHERE key = ?', k).rowsWritten > 0 ? 1 : 0; continue; }
+      if (!i) continue;
+      this.sql.exec('INSERT OR REPLACE INTO reminder_marks (key, state, ref_type, ref_id, status, kind, by_name, at) VALUES (?,?,?,?,?,?,?,?)',
+        k, state, i.src, i.id, i.status || null, i.kind, user.name, Date.now());
+      if (i.src === 'rma') this.event(i.id, user, state === 'mute' ? 'Reminder turned off' : 'Reminder marked as read', i.kind);
+      n++;
+    }
+    this.audit(user, state === 'clear' ? 'Reminder marks cleared' : state === 'mute' ? 'Reminders turned off' : 'Reminders marked as read', 'reminder', null, { count: n });
+    return { ok: true, count: n };
+  }
+
+  reminders(user, { withMarks = false } = {}) {
     const s = this.settings();
     const chase = Number(s.awaiting_days || 3);
     const now = Date.now();
@@ -1186,7 +1215,7 @@ export class Company extends DurableObject {
     const items = [];
     for (const t of rows) {
       const age = Math.floor((now - t.created_at) / 86400000);
-      const base = { id: t.id, ticket_no: t.ticket_no, customer: t.customer_company || '—', serial: t.printer_sn || '—', model: t.printer_model, part: t.faulty_part, age };
+      const base = { id: t.id, status: t.status, ticket_no: t.ticket_no, customer: t.customer_company || '—', serial: t.printer_sn || '—', model: t.printer_model, part: t.faulty_part, age };
       if (t.status === STATUS.OPEN && !t.excel_generated_at) items.push({ ...base, kind: 'Generate OEM Excel', tone: 'todo' });
       else if (t.status === STATUS.OPEN || (t.status === STATUS.AWAITING && !t.oem_email_sent_at)) items.push({ ...base, kind: 'Send OEM email', tone: 'todo' });
       else if (t.status === STATUS.AWAITING && age >= chase) items.push({ ...base, kind: `Awaiting OEM RMA # (${age} days)`, tone: 'late' });
@@ -1196,7 +1225,18 @@ export class Company extends DurableObject {
         items.push({ ...base, kind: `Goods back from OEM — send to customer${waited >= 2 ? ` (${waited} days)` : ''}`, tone: waited >= 2 ? 'late' : 'todo' });
       }
     }
-    return { items, awaitingDays: chase, carePack: this.cpReminders() };
+    const marks = this.reminderMarks();
+    const marked = [];
+    const keep = (list, src) => list.filter((i) => {
+      i.src = src; i.key = reminderKey(src, i.id, i.kind);
+      const m = marks.get(i.key);
+      if (!m) return true;
+      marked.push({ ...i, mark: m.state, markBy: m.by_name, markAt: m.at });
+      return false;
+    });
+    const out = { items: keep(items, 'rma'), awaitingDays: chase, carePack: keep(this.cpReminders(), 'cp') };
+    if (withMarks) out.marked = marked;
+    return out;
   }
 
   // Admin preview of what the next reminder run would send (nothing is sent or marked).
@@ -1617,3 +1657,14 @@ export function parseLooseDate(v) {
 }
 
 Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods, oemMailMethods, shipReadMethods, warrantyMethods, reportsMethods, digestMethods, repairMethods, paidMethods);
+
+// Reminder marks (Admin: mark as read / do not remind again). The key holds the reminder step without day counts,
+// so "Awaiting OEM RMA # (5 days)" and "(6 days)" are the same reminder, but a new step is a new reminder.
+export const REMINDER_KEY_RE = /^(rma|cp):\d{1,12}:[^\n]{1,120}$/;
+export function reminderKey(src, id, kind) {
+  return `${src}:${id}:${String(kind || '').replace(/\s*\(\d+ days?\)\s*$/, '').replace(/\d+/g, '#').slice(0, 100)}`;
+}
+export function migrateReminderMarks(sql) {
+  sql.exec(`CREATE TABLE IF NOT EXISTS reminder_marks (key TEXT PRIMARY KEY, state TEXT NOT NULL, ref_type TEXT, ref_id INTEGER,
+    status TEXT, kind TEXT, by_name TEXT, at INTEGER)`);
+}

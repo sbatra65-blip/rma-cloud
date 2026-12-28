@@ -51,7 +51,7 @@ with sync_playwright() as p:
     page.on('pageerror', lambda e: errors.append(str(e)))
 
     # ---- first-run setup ----
-    page.goto(BASE + '/')
+    page.goto(BASE + '/login')  # '/' is the public landing page when signed out
     page.wait_for_selector('text=Set up TrackMyRMA')
     page.screenshot(path=f'{OUT}/01-setup.png', full_page=True)
     page.fill('#cn', 'Infinite Solutions')
@@ -207,6 +207,22 @@ with sync_playwright() as p:
     page.goto(BASE + '/reminders')
     page.wait_for_selector('h1:has-text("Reminders")')
     page.screenshot(path=f'{OUT}/13-reminders.png', full_page=True)
+    if page.locator('.rm-pick input').count():
+        n0 = page.locator('.rm-wrap').count()
+        page.locator('.rm-pick input').first.check()
+        page.wait_for_selector('.rm-bar')
+        page.screenshot(path=f'{OUT}/13b-reminders-selected.png', full_page=True)
+        page.click('.rm-bar button:has-text("Mark as read")')
+        page.wait_for_selector('text=Marked as read or turned off')
+        ok(page.locator('.rm-wrap').count() == n0 - 1, 'reminders: admin marks one as read')
+        page.click('.rm-toggle')
+        page.wait_for_selector('.rm-row')
+        page.screenshot(path=f'{OUT}/13c-reminders-marked.png', full_page=True)
+        page.click('.rm-row button:has-text("Remind again")')
+        page.wait_for_selector('text=Marked as read or turned off', state='detached')
+        ok(page.locator('.rm-wrap').count() == n0, 'reminders: remind again puts it back')
+    else:
+        ok(False, 'reminders: admin sees select boxes')
     page.goto(BASE + '/reports')
     page.wait_for_selector('table.data')
     with page.expect_download() as dl:

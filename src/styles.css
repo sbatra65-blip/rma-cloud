@@ -1248,3 +1248,19 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
   .pd-receipt .amt th:not(:first-child), .pd-receipt .amt td:last-child { text-align: right; }
   .pd-receipt .sign { display: flex; justify-content: space-between; margin-top: 60px; }
 }
+
+/* Reminders: Admin select, mark as read / do not remind again */
+.rm-wrap { position: relative; }
+.rm-wrap .tcard { height: 100%; }
+.rm-wrap.on .tcard { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rm-wrap .rm-pick { position: absolute; top: 8px; right: 8px; z-index: 2; padding: 4px; background: var(--surface); border-radius: 6px; line-height: 0; cursor: pointer; }
+.rm-wrap .rm-pick input { width: 18px; height: 18px; cursor: pointer; }
+.rm-wrap:has(.rm-pick) .tcard .top { padding-right: 34px; }
+.rm-all { width: 18px; height: 18px; margin-right: 10px; vertical-align: -3px; cursor: pointer; }
+.rm-bar { position: sticky; top: 8px; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.rm-bar .muted { flex-basis: 100%; }
+.rm-toggle { width: 100%; background: none; border: 0; padding: 0; cursor: pointer; color: inherit; text-align: left; }
+.rm-marked { display: grid; gap: 8px; margin-top: 12px; min-width: 0; }
+.rm-marked > * { min-width: 0; }
+.rm-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.rm-row .rm-what { flex: 1 1 260px; min-width: 0; color: inherit; overflow-wrap: anywhere; }

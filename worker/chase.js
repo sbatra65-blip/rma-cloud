@@ -64,6 +64,7 @@ export const chaseMethods = {
       FROM tickets t LEFT JOIN models m ON m.id = t.model_id LEFT JOIN products p ON p.id = m.product_id LEFT JOIN oems o ON o.id = p.oem_id
       WHERE t.status IN ('OPEN','AWAITING_OEM_RMA','OEM_RMA_RECEIVED','DISPATCHED_TO_OEM','OEM_PART_SHIPPED','GOODS_RECEIVED_FROM_OEM') ORDER BY t.created_at LIMIT 2000`);
 
+    const muted = new Set(this.all("SELECT ref_id, status FROM reminder_marks WHERE state = 'mute' AND ref_type = 'rma'").map((m) => `${m.ref_id}|${m.status}`));
     // 2. RMAs stuck in one step for N days (repeat every N days).
     if (plan.stuckDays) {
       for (const t of rows) {
@@ -71,6 +72,7 @@ export const chaseMethods = {
         const since = st?.since(t);
         if (!since) continue;
         const days = daysBetween(since, now);
+        if (muted.has(`${t.id}|${t.status}`)) continue; // Admin chose "do not remind again" for this RMA at this step
         if (days >= plan.stuckDays && (force || this.dueAgain(t.id, 'stuck', plan.stuckDays, now))) {
           out.stuck.push({ id: t.id, ticket_no: t.ticket_no, customer: t.customer_company || '—', serial: t.printer_sn || '—', model: t.printer_model,
             part: t.faulty_part, age: days, kind: `Stuck: ${st.label} (${days} days)`, tone: 'late' });

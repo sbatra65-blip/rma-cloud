@@ -458,6 +458,25 @@ r = await owner('GET', '/api/dashboard');
 ok(r.status === 200 && r.data.total === 3 && r.data.counts.CLOSED === 1, 'dashboard counts', r.data?.counts);
 r = await owner('GET', '/api/reminders');
 ok(r.data.items.some((i) => i.kind === 'Generate OEM Excel'), 'reminders list');
+{
+  const it = r.data.items.find((i) => i.kind === 'Generate OEM Excel');
+  ok(it && /^rma:\d+:/.test(it.key) && Array.isArray(r.data.marked), 'reminders carry a key and a marked list', it);
+  const before = r.data.items.length;
+  r = await owner('POST', '/api/reminders/mark', { keys: [it.key], state: 'read' });
+  ok(r.status === 200 && r.data.count === 1, 'admin marks a reminder as read', r.data);
+  r = await owner('GET', '/api/reminders');
+  ok(r.data.items.length === before - 1 && r.data.marked.some((m) => m.key === it.key && m.mark === 'read'), 'read reminder leaves the list and shows as marked');
+  r = await owner('GET', '/api/dashboard');
+  ok(r.status === 200 && typeof r.data.reminders === 'number', 'dashboard count still works');
+  r = await owner('POST', '/api/reminders/mark', { keys: [it.key], state: 'mute' });
+  r = await owner('GET', '/api/reminders');
+  ok(r.data.marked.some((m) => m.key === it.key && m.mark === 'mute'), 'do not remind again');
+  r = await owner('POST', '/api/reminders/mark', { keys: [it.key], state: 'bogus' });
+  ok(r.status === 400, 'unknown mark refused');
+  r = await owner('POST', '/api/reminders/mark', { keys: [it.key], state: 'clear' });
+  r = await owner('GET', '/api/reminders');
+  ok(r.status === 200 && r.data.items.length === before && !r.data.marked.length, 'remind again puts it back');
+}
 r = await owner('POST', '/api/import/rma', { fileName: 'old.xlsx', rows: [
   { _row: 2, printer_sn: 'TEBT2200001', printer_model: 'TE200', customer_company: 'Old Co', status: 'Closed', created_at: '15-03-2025', oem_rma_number: 'OLD-1' },
   { _row: 3, printer_sn: 'TEBT2200002', status: 'sent to tsc', created_at: '45000' },
@@ -673,6 +692,8 @@ r = await ravi('POST', `/api/carepack/${calId}/period`, { cover_from: '2026-01-0
 ok(r.status === 403, 'only an Admin can change cover dates');
 r = await ravi('GET', '/api/reminders/preview');
 ok(r.status === 403, 'only an Admin can preview reminders');
+r = await ravi('POST', '/api/reminders/mark', { keys: ['rma:1:Generate OEM Excel'], state: 'mute' });
+ok(r.status === 403, 'only an Admin can mark reminders');
 r = await ravi('GET', '/api/settings/mail-sender');
 ok(r.status === 403, 'only an Admin can see email sending settings');
 r = await ravi('POST', '/api/settings/mail-sender/test');
