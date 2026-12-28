@@ -16,6 +16,7 @@ const serials = {
   2002: ['1T262802966', '1T262802969'],
 };
 const adjustments = [];
+const wdNodes = [];
 const dAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
 const INVOICES = [
   { invoice_id: '7001', invoice_number: 'IS-GST-2627-0101', date: dAgo(100), status: 'paid', customer_id: '6001', customer_name: 'Sharma Printer Care',
@@ -167,6 +168,32 @@ http.createServer((req, res) => {
     return;
   }
   if (u.pathname === '/__adjustments') return send(200, { code: 0, adjustments });
+  // Zoho WorkDrive (folders + uploads), for the WorkDrive backup.
+  if (u.pathname === '/__workdrive') return send(200, { nodes: wdNodes });
+  { const mm = u.pathname.match(/^\/workdrive\/api\/v1\/files\/([\w]+)\/files$/);
+    if (mm && req.method === 'GET') {
+      if (mm[1] !== 'WDROOTFOLDER01' && !wdNodes.some((n) => n.id === mm[1])) return send(404, { errors: [{ title: 'Invalid folder' }] });
+      return send(200, { data: wdNodes.filter((n) => n.parent === mm[1]).map((n) => ({ id: n.id, attributes: { name: n.name, type: n.folder ? 'folder' : 'file' } })) });
+    } }
+  if (u.pathname === '/workdrive/api/v1/files' && req.method === 'POST') {
+    let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => {
+      const a = JSON.parse(b || '{}').data?.attributes || {};
+      const id = `WDF${String(wdNodes.length + 1).padStart(8, '0')}`;
+      wdNodes.push({ id, parent: a.parent_id, name: a.name, folder: true });
+      send(201, { data: { id, type: 'files', attributes: { name: a.name } } });
+    });
+    return;
+  }
+  if (u.pathname === '/workdrive/api/v1/upload' && req.method === 'POST') {
+    const chunks = []; req.on('data', (c) => chunks.push(c)); req.on('end', async () => {
+      const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': req.headers['content-type'] }, body: Buffer.concat(chunks) }).formData();
+      const f = fd.get('content');
+      const id = `WDU${String(wdNodes.length + 1).padStart(8, '0')}`;
+      wdNodes.push({ id, parent: fd.get('parent_id'), name: fd.get('filename'), folder: false, size: f?.size || 0 });
+      send(200, { data: [{ id, attributes: { resource_id: id, FileName: fd.get('filename') } }] });
+    });
+    return;
+  }
   // Stand-in for "Convert to Adjusted" in Zoho: stock moves only now.
   if (u.pathname === '/__approve') {
     const a = adjustments.find((x) => x.id === u.searchParams.get('id'));

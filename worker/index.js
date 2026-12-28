@@ -535,6 +535,9 @@ async function handle(request, env, ctx) {
 
   // ---------- Backups (Admin) ----------
   if (path === '/api/backup' && method === 'GET') return respond({ ...(await ccall(env, user, 'backupStatus')), r2: !!env.FILES });
+  if (path === '/api/settings/workdrive' && method === 'GET') return respond(await ccall(env, user, 'wdSettings', {}));
+  if (path === '/api/settings/workdrive' && method === 'PUT') return respond(await ccall(env, user, 'wdSave', await body(request)));
+  if (path === '/api/settings/workdrive/run' && method === 'POST') return respond(await ccall(env, user, 'wdRunNow', {}));
   if (path === '/api/backup/data' && method === 'GET') {
     const data = await ccall(env, user, 'backupData', { download: true });
     return respond({ company: { name: user.companyName, code: user.companyCode }, exportedAt: new Date().toISOString(), ...data });
@@ -1376,6 +1379,19 @@ async function runBackups(env, appUrl) {
   return report;
 }
 
+// Backup to each company's own Zoho WorkDrive (worker/workdrive.js), for companies that turned it on.
+// Night runs every 10 minutes (01:30–05:20 IST) carry on until the day's copy and the Sunday full copy are complete.
+async function runWorkDrive(env, { maxMs = 4 * 60e3 } = {}) {
+  const start = Date.now();
+  for (const c of await dcall(env, 'offsiteCompanies', {})) {
+    if (!c.active || Date.now() - start > maxMs) continue;
+    try {
+      const r = await company(env, c.id).wdNight({ who: { companyId: c.id, code: c.code, name: c.name }, maxMs: Math.min(60e3, maxMs - (Date.now() - start)) });
+      if (r && !r.skipped) console.log('workdrive', c.code, JSON.stringify({ ok: r.ok, up: r.uploaded, left: r.pending, weekly: r.weekly, error: r.error }));
+    } catch (e) { console.error('workdrive', c.code, e); }
+  }
+}
+
 // Offsite backup of every company to S3-compatible storage (see worker/offsite.js). Runs every night from cron
 // (several runs, so a big first upload carries on) and on demand from the console. Each company's data snapshot is
 // taken once per day; photos and files are uploaded once and remembered.
@@ -1672,6 +1688,28 @@ async function handleConsole(request, env, ctx, url, path, method, client) {
       body = o.body;
     }
     return new Response(body, { headers: { 'Content-Type': f.mime, 'Cache-Control': 'no-store' } });
+  }
+  // Restore a company's data from a backup file (needs the company's support access to be on).
+  m = path.match(/^\/api\/console\/companies\/([0-9a-f-]{36})\/restore(\/undo|\/info)?$/);
+  if (m && (method === 'POST' || method === 'GET')) {
+    const stub = company(env, m[1]);
+    const denied = () => err(403, 'Support access is off for this company. Its Admin can turn it on for 24 hours: Settings > Privacy & data > Allow support access.', { code: 'support_off' });
+    if (m[2] === '/info') return respond({ lastPoint: await stub.restoreLast(), support: await stub.supportStatus() });
+    const b = await body(request, 60 * 1024 * 1024);
+    const co = (await dcall(env, 'consoleCompany', { op, id: m[1] })).company;
+    if (m[2] === '/undo') {
+      if (String(b.confirm || '').trim().toUpperCase() !== String(co.code).toUpperCase()) throw new ValidationError({ confirm: `Type the company code ${co.code} to confirm` });
+      const r = await stub.restoreUndo({ op: op.name });
+      if (r.denied) return denied();
+      await dcall(env, 'consoleExportLog', { op, id: m[1], detail: 'restore undone (data put back to the restore point)', ip: client.ip });
+      return respond(r);
+    }
+    if (b.preview) { const r = await stub.restorePreview({ op: op.name, backup: b.backup, companyId: m[1] }); return r.denied ? denied() : respond(r); }
+    if (String(b.confirm || '').trim().toUpperCase() !== String(co.code).toUpperCase()) throw new ValidationError({ confirm: `Type the company code ${co.code} to confirm` });
+    const r = await stub.restoreApply({ op: op.name, backup: b.backup, companyId: m[1], note: b.note });
+    if (r.denied) return denied();
+    await dcall(env, 'consoleExportLog', { op, id: m[1], detail: `data restored from the backup of ${b.backup?.exportedAt || 'unknown date'}`, ip: client.ip });
+    return respond(r);
   }
   m = path.match(/^\/api\/console\/companies\/([0-9a-f-]{36})\/logo$/);
   if (m) {
@@ -2320,6 +2358,7 @@ export default {
       if (event.cron === INVOICE_CRON) return void (await runInvoiceRead(env));
       if (event.cron === MAIL_CRON) return void (await runOemMail(env));
       if (event.cron === DC_CRON) return void (await runDcRead(env));
+      if (event.cron === '*/10 20-23 * * *') await runWorkDrive(env).catch((e) => console.error('workdrive', e));
       if (event.cron && event.cron !== DAILY_CRON) return void (await runOffsite(env, { how: 'scheduled' }));
       const appUrl = env.APP_URL || (await dcall(env, 'appUrl', {})) || 'https://rma-cloud.workers.dev';
       await runReminders(env, appUrl);

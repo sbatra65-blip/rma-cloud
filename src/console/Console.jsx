@@ -622,6 +622,7 @@ function CompanyPage({ id, appUrl }) {
           {c.active ? <button className="btn danger small" onClick={() => setDlg('suspend')}>Suspend</button>
             : <button className="btn primary small" disabled={busy === 'active'} onClick={() => setActive(true)}>Activate</button>}
           {data.transactions?.total > 0 && <button className="btn ghost small" onClick={() => setDlg('export')}><Icon name="download" size={16} /> Download data</button>}
+          <button className="btn ghost small" onClick={() => setDlg('restore')} title="Put the company's data back from a backup file"><Icon name="upload" size={16} /> Restore from backup</button>
           {(!c.active || c.canPurge) && <button className="btn danger small" disabled={!!data.transactions?.total && !c.canPurge} onClick={() => setDlg('delete')}
             title={data.transactions?.total && !c.canPurge ? 'This company has transactions, so it can only be suspended' : 'Delete this company permanently'}><Icon name="trash" size={16} /> Delete company</button>}
         </div>
@@ -720,6 +721,7 @@ function CompanyPage({ id, appUrl }) {
       {dlg === 'delete' && <DeleteCompanyDialog company={c} users={data.users.length} onClose={() => setDlg(null)}
         onDone={(r) => { toast(`${r.name} (${r.code}) deleted`); navigate('/console', { replace: true }); }} />}
       {dlg === 'suspend' && <SuspendDialog company={c} busy={busy === 'active'} onClose={() => setDlg(null)} onConfirm={(reason) => setActive(false, reason)} />}
+      {dlg === 'restore' && <RestoreDialog c={c} support={data.support} onClose={() => setDlg(null)} onDone={() => reload()} />}
       <Dialog open={dlg === 'signout'} onClose={() => setDlg(null)} title="Sign out everyone?">
         <p>All {c.online} people signed in to {c.name} will be signed out now. They can log in again.</p>
         <div className="row end"><button className="btn ghost" onClick={() => setDlg(null)}>Cancel</button>
@@ -1278,5 +1280,81 @@ function ConsoleProfile({ op, onLogout }) {
         </form>
       </div>
     </>
+  );
+}
+
+// Restore a company's data from a backup: data.json, a full backup ZIP (Settings → Backups), the emailed ZIP,
+// or a ZIP from the company's Zoho WorkDrive backup. Needs the company's support access. A restore point of today's
+// data is kept, so the last restore can be undone.
+function RestoreDialog({ c, support, onClose, onDone }) {
+  const toast = useToast();
+  const [backup, setBackup] = useState(null);
+  const [fileName, setFileName] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [info, setInfo] = useState(null);
+  const [confirm, setConfirm] = useState('');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => { get(`/api/console/companies/${c.id}/restore/info`).then(setInfo).catch(() => {}); }, [c.id]);
+  async function pick(file) {
+    setError(''); setPreview(null); setBackup(null); setFileName(file?.name || '');
+    if (!file) return;
+    setBusy('read');
+    try {
+      let text;
+      const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+      if (/\.zip$/i.test(file.name) || (head[0] === 0x50 && head[1] === 0x4b)) { // ZIP by name or by its first bytes ("PK")
+        const { default: JSZip } = await import('jszip');
+        const zip = await JSZip.loadAsync(file);
+        const entry = zip.file('data.json') || Object.values(zip.files).find((f) => /(^|\/)data\.json$/.test(f.name));
+        if (!entry) throw new Error('No data.json inside this ZIP.');
+        text = await entry.async('string');
+      } else text = await file.text();
+      const b = JSON.parse(text);
+      setBackup(b);
+      setPreview(await post(`/api/console/companies/${c.id}/restore`, { preview: true, backup: b }));
+    } catch (e) { setError(e.message); } finally { setBusy(''); }
+  }
+  async function apply() {
+    setBusy('apply'); setError('');
+    try {
+      const r = await post(`/api/console/companies/${c.id}/restore`, { backup, confirm, note });
+      toast(`Data restored for ${c.code}. Restore point kept (undo is possible).`);
+      setInfo({ ...info, lastPoint: r.lastPoint }); onDone(); onClose();
+    } catch (e) { setError(e.message); } finally { setBusy(''); }
+  }
+  async function undo() {
+    setBusy('undo'); setError('');
+    try { const r = await post(`/api/console/companies/${c.id}/restore/undo`, { confirm }); toast('Restore undone: data is back as it was before the last restore.'); setInfo({ ...info, lastPoint: r.lastPoint }); onDone(); onClose(); }
+    catch (e) { setError(e.message); } finally { setBusy(''); }
+  }
+  const okCode = confirm.trim().toUpperCase() === String(c.code).toUpperCase();
+  return (
+    <Dialog open onClose={onClose} title={`Restore ${c.name} from a backup`}>
+      <div className="stack">
+        {!support?.open && <div className="formerror">Support access is off. The company Admin turns it on for 24 hours in Settings &gt; Privacy &amp; data; then you can restore.</div>}
+        <p className="small muted" style={{ margin: 0 }}>Choose <b>data.json</b> or a backup <b>ZIP</b> (full backup from Settings, the emailed data backup, or a Zoho WorkDrive backup). The company's data is put back as it was in the backup: rows added since are removed, changed rows go back. Zoho keys, passwords and stored photos/PDFs are kept. Before anything changes, today's data is saved as a restore point, so you can undo the last restore.</p>
+        <Field label="Backup file"><input type="file" accept=".json,.zip,application/json,application/zip" onChange={(e) => pick(e.target.files?.[0])} disabled={!support?.open || !!busy} /></Field>
+        {busy === 'read' && <p className="small muted" style={{ margin: 0 }}>Reading {fileName}…</p>}
+        {error && <div className="formerror">{error}</div>}
+        {preview && <>
+          <p className="small" style={{ margin: 0 }}>Backup of <b>{preview.company?.code || c.code}</b> taken <b>{preview.exportedAt ? fmtMs(Date.parse(preview.exportedAt), true) : 'unknown date'}</b>.</p>
+          <div className="tablewrap" style={{ maxHeight: 260, overflow: 'auto' }}><table className="data">
+            <thead><tr><th>Table</th><th>Rows in backup</th><th>Rows now</th></tr></thead>
+            <tbody>{preview.rows.map((r) => <tr key={r.table}><td className="mono small">{r.table}</td><td>{r.backup}</td><td className={r.backup !== r.now ? 'warn-text' : ''}>{r.now}</td></tr>)}</tbody>
+          </table></div>
+          {preview.unknownTables?.length > 0 && <p className="small muted" style={{ margin: 0 }}>Not restored (not in this version): {preview.unknownTables.join(', ')}</p>}
+          <Field label="Note (optional)"><input type="text" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. RMAs deleted by mistake on 27 Dec" /></Field>
+        </>}
+        {(preview || info?.lastPoint) && <Field label={`Type the company code ${c.code} to confirm`}><input type="text" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="off" /></Field>}
+        {info?.lastPoint && <p className="small muted" style={{ margin: 0 }}>Last restore point: {fmtMs(info.lastPoint.at, true)}{info.lastPoint.by_name ? ` by ${info.lastPoint.by_name}` : ''}{info.lastPoint.note ? ` (${info.lastPoint.note})` : ''}.</p>}
+        <div className="row end">
+          <button type="button" className="btn ghost" onClick={onClose}>Close</button>
+          {info?.lastPoint && <button type="button" className="btn ghost" disabled={!okCode || !!busy || !support?.open} onClick={undo}>{busy === 'undo' ? 'Undoing…' : 'Undo last restore'}</button>}
+          <button type="button" className="btn danger" disabled={!preview || !okCode || !!busy || !support?.open} onClick={apply}>{busy === 'apply' ? 'Restoring…' : 'Restore this backup'}</button>
+        </div>
+      </div>
+    </Dialog>
   );
 }

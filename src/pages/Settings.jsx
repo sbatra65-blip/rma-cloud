@@ -177,7 +177,7 @@ export default function Settings({ user, boot, reloadBoot, onUserChange }) {
       </section>
 
       </div>
-      <div hidden={tab !== 'backup'}><BackupPanel user={user} f={f} set={set} errors={errors} /></div>
+      <div hidden={tab !== 'backup'}><BackupPanel user={user} f={f} set={set} errors={errors} />{user.role === 'Admin' && <WorkDrivePanel />}</div>
 
       <div hidden={tab !== 'reminders'}>
       <section className="panel" id="reminders">
@@ -295,7 +295,7 @@ function ZohoSettings({ s0, reloadBoot }) {
       <div className="spread"><h2>Zoho Books</h2><span className={`pill ${st.connected ? 'ok' : 'warn'}`}>{st.connected ? 'Connected' : 'Not connected'}</span></div>
       <p className="muted small">Used to load sales invoices and OEM POs for care packs, to create delivery challans, to check customers and make PIs for paid repairs, and to pick models, parts and serial numbers from Zoho stock in Conversions. Each company connects its own Zoho organisation.
         In <a href="https://api-console.zoho.com" target="_blank" rel="noreferrer">api-console.zoho.com</a> create a <b>Self Client</b>, copy its Client ID and Secret here, then generate a grant code with scope
-        <code className="mono"> ZohoBooks.invoices.READ,ZohoBooks.purchaseorders.READ,ZohoBooks.contacts.READ,ZohoBooks.contacts.CREATE,ZohoBooks.estimates.READ,ZohoBooks.estimates.CREATE,ZohoBooks.deliverychallans.CREATE,ZohoBooks.settings.READ,ZohoBooks.items.READ,ZohoInventory.items.READ,ZohoInventory.settings.READ,ZohoInventory.inventoryadjustments.CREATE,ZohoInventory.inventoryadjustments.READ,ZohoMail.accounts.READ,ZohoMail.folders.READ,ZohoMail.messages.READ</code> and paste it below.</p>
+        <code className="mono"> ZohoBooks.invoices.READ,ZohoBooks.purchaseorders.READ,ZohoBooks.contacts.READ,ZohoBooks.contacts.CREATE,ZohoBooks.estimates.READ,ZohoBooks.estimates.CREATE,ZohoBooks.deliverychallans.CREATE,ZohoBooks.settings.READ,ZohoBooks.items.READ,ZohoInventory.items.READ,ZohoInventory.settings.READ,ZohoInventory.inventoryadjustments.CREATE,ZohoInventory.inventoryadjustments.READ,ZohoMail.accounts.READ,ZohoMail.folders.READ,ZohoMail.messages.READ,WorkDrive.files.CREATE,WorkDrive.files.READ</code> and paste it below.</p>
       {msg && <div className={msg.ok ? 'notice' : 'formerror'} style={{ marginTop: 10 }}>{msg.text}</div>}
       <form className="fields" style={{ marginTop: 12 }} onSubmit={(e) => { e.preventDefault(); act('save', () => post('/api/settings/zoho', f)).then((r) => { if (r) { toast('Zoho details saved'); setF({ ...f, client_secret: '' }); } }); }}>
         <Field label="Data centre"><select value={f.dc} onChange={set('dc')}>{[['in', 'India (.in)'], ['com', 'US (.com)'], ['eu', 'Europe (.eu)'], ['au', 'Australia (.com.au)'], ['jp', 'Japan (.jp)'], ['ca', 'Canada (.ca)'], ['sa', 'Saudi (.sa)']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
@@ -599,6 +599,57 @@ function LogoPanel({ boot, reloadBoot }) {
 }
 
 // Backups: scheduled data backup by email (saved with the form), plus "email now" and a full download with photos.
+// Backup to the company's own Zoho WorkDrive: daily data ZIP + new photos/PDFs, and a full copy every Sunday.
+function WorkDrivePanel() {
+  const toast = useToast();
+  const [w, setW] = useState(null);
+  const [folder, setFolder] = useState('');
+  const [busy, setBusy] = useState('');
+  useEffect(() => { get('/api/settings/workdrive').then((x) => { setW(x); setFolder(x.folderId || ''); }).catch(() => {}); }, []);
+  if (!w) return null;
+  async function save(on) {
+    setBusy('save');
+    try { const x = await api('PUT', '/api/settings/workdrive', { on, folder }); setW(x); setFolder(x.folderId || ''); toast(on ? 'WorkDrive backup is on. It runs every night; press Back up now to start.' : 'WorkDrive backup is off'); }
+    catch (e) { toast(e.message, true); } finally { setBusy(''); }
+  }
+  async function runNow() {
+    setBusy('run');
+    try {
+      const r = await post('/api/settings/workdrive/run', {});
+      setW(r.settings);
+      const x = r.result;
+      toast(x.ok ? `Copied to WorkDrive: ${x.dataZip ? 'data ZIP, ' : ''}${x.uploaded} photo/PDF file${x.uploaded === 1 ? '' : 's'}${x.pending ? `. ${x.pending} more go in the next runs (tonight)` : ''}.` : `WorkDrive backup failed: ${x.error}`, !x.ok);
+    } catch (e) { toast(e.message, true); } finally { setBusy(''); }
+  }
+  const last = w.last;
+  return (
+    <section className="panel">
+      <h2>Back up to Zoho WorkDrive</h2>
+      <p className="small muted">Every night TrackMyRMA copies your data to your own Zoho WorkDrive, in a folder called <b>TrackMyRMA Backup</b>:
+        <b> Daily/&lt;date&gt;</b> has the data ZIP (all tables as CSV + data.json) and the photos and PDFs added since the last backup;
+        <b> Weekly full/&lt;Sunday date&gt;</b> has the data ZIP and every photo, PDF and file. TrackMyRMA only adds files there, it never changes or deletes them.</p>
+      {!w.zohoConnected && <div className="formerror">Connect Zoho first (Zoho &amp; care packs tab). The grant needs WorkDrive.files.CREATE and WorkDrive.files.READ.</div>}
+      <div className="fields" style={{ marginTop: 8 }}>
+        <Field label="WorkDrive folder" className="wide" hint="Open the folder in Zoho WorkDrive (My Folders or a Team Folder you can edit), copy the address from the browser and paste it here. The TrackMyRMA Backup folder is made inside it.">
+          <input type="text" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="https://workdrive.zoho.in/…/folders/…" />
+        </Field>
+      </div>
+      <div className="row" style={{ marginTop: 8 }}>
+        {w.on ? <>
+          <span className="pill ok">On</span>
+          <button type="button" className="btn ghost small" disabled={!!busy} onClick={() => save(true)}>Save folder</button>
+          <button type="button" className="btn zoho small" disabled={!!busy} onClick={runNow}>{busy === 'run' ? 'Backing up…' : 'Back up now'}</button>
+          <button type="button" className="btn ghost small" disabled={!!busy} onClick={() => save(false)}>Turn off</button>
+        </> : <button type="button" className="btn zoho small" disabled={!!busy || !folder.trim()} onClick={() => save(true)}>{busy === 'save' ? 'Saving…' : 'Turn on WorkDrive backup'}</button>}
+      </div>
+      {last && <p className={`small ${last.ok ? 'muted' : 'err-text'}`} style={{ marginTop: 8 }}>
+        Last run {fmtMs(last.at, true)} ({last.how}{last.by ? `, ${last.by}` : ''}): {last.ok
+          ? `${last.dataZip ? 'data ZIP saved, ' : ''}${last.uploaded} file${last.uploaded === 1 ? '' : 's'} copied${last.pending ? `, ${last.pending} still to copy` : ''}${last.weekly ? ` · Weekly full ${last.weekly.day}: ${last.weekly.done ? 'complete' : `${last.weekly.left} left`}` : ''}.`
+          : last.error}</p>}
+    </section>
+  );
+}
+
 function BackupPanel({ user, f, set, errors }) {
   const toast = useToast();
   const [st, setSt] = useState(null);

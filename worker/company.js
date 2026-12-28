@@ -11,6 +11,8 @@ import { paidMethods } from './paidrepairs.js';
 import { mailSenderMethods } from './mailsender.js';
 import { chaseMethods, migrateChase } from './chase.js';
 import { convZohoMethods } from './convzoho.js';
+import { workdriveMethods } from './workdrive.js';
+import { restoreMethods } from './restore.js';
 import { assistMethods } from './assist.js';
 import { migrateOemMail, oemMailMethods } from './oemmail.js';
 import { migrateShipRead, shipReadMethods } from './shipread.js';
@@ -186,7 +188,7 @@ export class Company extends DurableObject {
   exportTables() {
     const SECRET = /(secret|token|refresh|_enc$|password)/i;
     const names = this.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name")
-      .map((r) => r.name).filter((n) => n !== 'file_chunks' && n !== 'offsite_sent');
+      .map((r) => r.name).filter((n) => !['file_chunks', 'offsite_sent', 'wd_sent', 'restore_points'].includes(n));
     const tables = {};
     for (const n of names) {
       let rows = this.all(`SELECT * FROM ${n}`);
@@ -194,13 +196,17 @@ export class Company extends DurableObject {
         .map((r) => Object.fromEntries(Object.entries(r).filter(([k, v]) => !SECRET.test(k) && !(v instanceof ArrayBuffer))));
       tables[n] = rows;
     }
+    return { tables, ...this.exportFileList() };
+  }
+  // Every photo and file (no bytes): used by backups.
+  exportFileList() {
     const photos = this.all('SELECT p.id, p.ticket_id, t.ticket_no, p.direction, p.name, p.mime, p.size, p.store FROM photos p LEFT JOIN tickets t ON t.id = p.ticket_id ORDER BY p.ticket_id');
     try { photos.push(...this.paidPhotoFiles()); } catch { /* no paid repairs */ }
     let files = [];
     try { files = this.all('SELECT id, name, mime, size FROM files ORDER BY id'); } catch { /* none */ }
     // Care pack OEM invoice PDFs are kept beside their care pack, not in the files table.
     try { files = files.concat(this.cpPdfFiles()); } catch { /* no care packs */ }
-    return { tables, photos, files };
+    return { photos, files };
   }
   backupFile(user, args) { return this.exportFile(args); }
   exportFile({ kind, id }) {
@@ -510,7 +516,7 @@ export class Company extends DurableObject {
       mailSenderGet: 'admin', mailSenderSave: 'admin', mailSenderRemove: 'admin',
       getSettings: 'read', saveSettings: 'admin', putTemplate: 'admin', deleteTemplate: 'admin', putLogo: 'admin', deleteLogo: 'admin', auditLog: 'admin',
       // system (cron)
-      reminderDigest: 'system', reminderRun: 'system', reminderMark: 'system', reminderPreview: 'admin', reminderSetMark: 'admin',
+      reminderDigest: 'system', reminderRun: 'system', reminderMark: 'system', reminderPreview: 'admin', reminderSetMark: 'admin', wdSettings: 'admin', wdSave: 'admin', wdRunNow: 'admin',
       // care pack (finer role checks inside each method)
       cpList: 'read', cpRegistry: 'read', cpGet: 'read', cpFindSerial: 'read', cpCustomers: 'read', cpSerials: 'read', cpPending: 'read',
       cpPoCandidates: 'read', cpGetPdf: 'read', cpDraftGet: 'read', cpOverrideLog: 'read',
@@ -1656,7 +1662,7 @@ export function parseLooseDate(v) {
   return { date, ms };
 }
 
-Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods, oemMailMethods, shipReadMethods, warrantyMethods, reportsMethods, digestMethods, repairMethods, paidMethods);
+Object.assign(Company.prototype, carePackMethods, migrateMethods, deviceMethods, trackMethods, backupMethods, draftMethods, conversionMethods, mailSenderMethods, chaseMethods, convZohoMethods, assistMethods, oemMailMethods, shipReadMethods, warrantyMethods, reportsMethods, digestMethods, repairMethods, paidMethods, workdriveMethods, restoreMethods);
 
 // Reminder marks (Admin: mark as read / do not remind again). The key holds the reminder step without day counts,
 // so "Awaiting OEM RMA # (5 days)" and "(6 days)" are the same reminder, but a new step is a new reminder.

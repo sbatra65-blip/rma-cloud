@@ -898,6 +898,33 @@ r = await opc('GET', '/api/console/companies');
   ok(r.data.consoleLog.some((l) => l.action === 'company_data_downloaded'), 'data download recorded in console log');
   r = await owner('GET', '/api/privacy');
   ok(r.data.items.some((i) => i.kind === 'provider_download' && /TrackMyRMA support/.test(i.who)), 'company Admins see the support download in Data activity');
+  // Restore from a backup (console, support access on), with a restore point to undo it
+  {
+    const backup = { company: { id: inf.id, code: 'INF' }, exportedAt: ex.exportedAt, tables: ex.tables };
+    const custBefore = ex.tables.customers.length;
+    r = await owner('POST', '/api/masters/customers', { name: 'Added After Backup Ltd', city: 'Delhi' });
+    ok(r.status === 200, 'customer added after the backup');
+    r = await opc('POST', `/api/console/companies/${inf.id}/restore`, { preview: true, backup });
+    const cr = (r.data.rows || []).find((x) => x.table === 'customers');
+    ok(r.status === 200 && cr && cr.backup === custBefore && cr.now === custBefore + 1, 'restore preview compares the backup with today', JSON.stringify(r.data).slice(0, 300));
+    r = await opc('POST', `/api/console/companies/${inf.id}/restore`, { preview: true, backup: { ...backup, company: { id: '00000000-0000-0000-0000-000000000000', code: 'XX' } } });
+    ok(r.status === 422 && /another company/.test(r.data.error || ''), 'backup of another company refused');
+    r = await opc('POST', `/api/console/companies/${inf.id}/restore`, { backup, confirm: 'WRONG' });
+    ok(r.status === 422 && r.data.fields?.confirm, 'restore needs the company code typed');
+    r = await opc('POST', `/api/console/companies/${inf.id}/restore`, { backup, confirm: 'inf', note: 'test' });
+    ok(r.status === 200 && r.data.ok && r.data.lastPoint?.id, 'data restored, restore point kept', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('GET', '/api/bootstrap');
+    const names = JSON.stringify(r.data);
+    ok(!/Added After Backup Ltd/.test(names) && /Acme Logistics/.test(names), 'customer added after the backup is gone, older ones are back');
+    r = await owner('GET', '/api/settings');
+    ok(r.status === 200, 'settings still readable after restore');
+    r = await opc('POST', `/api/console/companies/${inf.id}/restore/undo`, { confirm: 'INF' });
+    ok(r.status === 200 && r.data.ok, 'restore undone from the restore point');
+    r = await owner('GET', '/api/bootstrap');
+    ok(/Added After Backup Ltd/.test(JSON.stringify(r.data)), 'undo brings back the data as it was before the restore');
+    r = await owner('GET', '/api/privacy');
+    ok(r.data.items.some((i) => i.kind === 'restore') && r.data.items.some((i) => i.kind === 'restore_undo'), 'company Admins see the restore and the undo in Data activity');
+  }
   r = await owner('POST', '/api/privacy/support-access', { hours: 0 });
   ok(r.data.supportUntil === null, 'Admin turns support access off');
   r = await opc('GET', `/api/console/companies/${inf.id}/export`);
@@ -1273,6 +1300,26 @@ console.log('Conversions with Zoho items and serials');
       { printer_sn: 'T6EV3422999999', model_from: 'T6204e', model_to: 'T6304e', from_item: { id: t62.id, sku: t62.sku, name: t62.name }, to_item: { id: '1002', sku: 'T6E3X4-F101-00', name: 'T6304e' }, parts: [] }] });
     ok(r.status === 200 && !r.data.auto && !r.data.conversion.zoho_adj_id, 'user not on the auto list: nothing sent');
     await owner('PUT', '/api/settings/zoho-writeback', { mode: 'off' });
+
+    // Backup to Zoho WorkDrive: daily data ZIP + new photos, and a Sunday full copy
+    r = await owner('GET', '/api/settings/workdrive');
+    ok(r.status === 200 && r.data.on === false, 'WorkDrive backup is off by default');
+    r = await owner('PUT', '/api/settings/workdrive', { on: true, folder: '' });
+    ok(r.status === 422, 'WorkDrive backup needs a folder');
+    r = await owner('PUT', '/api/settings/workdrive', { on: true, folder: 'https://workdrive.zoho.in/home/abc/privatespace/folders/WDROOTFOLDER01' });
+    ok(r.status === 200 && r.data.on && r.data.folderId === 'WDROOTFOLDER01', 'WorkDrive folder taken from its link', JSON.stringify(r.data));
+    r = await owner('POST', '/api/settings/workdrive/run', {});
+    const wr = r.data.result || {};
+    const nodes = (await (await fetch('http://127.0.0.1:8798/__workdrive')).json()).nodes;
+    const nm = (id) => nodes.find((n) => n.id === id)?.name;
+    const pathOf = (n) => { const p = []; let x = n; while (x) { p.unshift(x.name); x = nodes.find((y) => y.id === x.parent); } return p.join('/'); };
+    const zipNode = nodes.find((n) => !n.folder && /^data-INF-\d{4}-\d{2}-\d{2}\.zip$/.test(n.name));
+    ok(r.status === 200 && wr.ok && wr.dataZip && zipNode && /^TrackMyRMA Backup\/INF - Infinite Solutions\/Daily\/\d{4}-\d{2}-\d{2}\/data-INF/.test(pathOf(zipNode)), 'daily data ZIP in TrackMyRMA Backup/<company>/Daily/<date>', JSON.stringify(wr) + ' ' + (zipNode ? pathOf(zipNode) : 'no zip'));
+    const photosUp = nodes.filter((n) => !n.folder && nm(n.parent) === 'Photos and PDFs');
+    ok(wr.uploaded > 0 && photosUp.length === wr.uploaded, 'photos and PDFs copied into the dated folder', `${wr.uploaded} / ${photosUp.length}`);
+    r = await owner('POST', '/api/settings/workdrive/run', {});
+    ok(r.data.result.ok && r.data.result.uploaded === 0 && !r.data.result.dataZip, 'second run the same day copies nothing again (incremental)', JSON.stringify(r.data.result));
+    await owner('PUT', '/api/settings/workdrive', { on: false, folder: 'WDROOTFOLDER01' });
   } finally { zmock.kill(); }
 }
 
