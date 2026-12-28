@@ -331,6 +331,30 @@ export function accessEmail({ appName, appUrl, kind, company, info, payment, rec
 }
 
 // Service provider: the nightly offsite backup failed or has not finished for a while.
+// Zoho WorkDrive storage is full: the nightly backup to WorkDrive has stopped until more space is bought.
+export function workdriveFullEmail({ appName, appUrl, companyName, st }) {
+  const subject = `Zoho WorkDrive is full: TrackMyRMA backup paused (${companyName})`;
+  const body = `<p>The backup of <b>${esc(companyName)}</b> to your Zoho WorkDrive could not copy files on ${esc(st.day)} because your WorkDrive storage is full.</p>
+    <p><b>What to do:</b> buy more storage in Zoho WorkDrive (Admin Console → Storage / Subscription), or free up space there.
+    Nothing is lost: everything still waiting is copied automatically on the next nightly run after space is available, or press <b>Back up now</b>.</p>
+    <p style="color:#5f6278;font-size:13px">Still to copy: ${Number(st.pending || 0)} photo/PDF file(s)${st.weekly ? `; weekly full copy ${esc(st.weekly.day)}: ${Number(st.weekly.left || 0)} left` : ''}. Your data in TrackMyRMA is safe; this only affects the copy in WorkDrive. You get this email at most once a day while WorkDrive stays full.</p>
+    <p><a href="${esc(appUrl)}/settings#backup" style="color:#303090;font-weight:700">Open Backup &amp; privacy</a></p>`;
+  return { subject, html: shell(appName, subject, body, new URL(appUrl).host) };
+}
+
+// The Sunday full copy to Zoho WorkDrive failed or is late.
+export function workdriveWeeklyEmail({ appName, appUrl, companyName, st }) {
+  const w = st.weeklyAlert;
+  const subject = `Weekly backup to Zoho WorkDrive failed (${companyName}, ${w.day})`;
+  const body = `<p>The weekly full backup of <b>${esc(companyName)}</b> to your Zoho WorkDrive (Sunday ${esc(w.day)}) has a problem:</p>
+    <p style="background:#fef3f2;border:1px solid #fecdca;border-radius:8px;padding:10px 12px">${esc(w.why || 'Unknown error')}</p>
+    <p>TrackMyRMA keeps trying every night, and files already copied are not copied again. If the message is about the Zoho connection or permissions,
+    reconnect Zoho in Company settings → Zoho &amp; care packs; if it is about the folder, check the WorkDrive folder in Backup &amp; privacy. Then press <b>Back up now</b>.</p>
+    <p style="color:#5f6278;font-size:13px">Your data in TrackMyRMA is safe; this only affects the copy in WorkDrive.</p>
+    <p><a href="${esc(appUrl)}/settings#backup" style="color:#303090;font-weight:700">Open Backup &amp; privacy</a></p>`;
+  return { subject, html: shell(appName, subject, body, new URL(appUrl).host) };
+}
+
 export function offsiteAlertEmail({ appName, consoleUrl, st }) {
   const subject = `Offsite backup problem: ${st.errors.length ? `${st.errors.length} error(s)` : 'not finished'} (${st.day})`;
   const body = `<p>The offsite backup run at ${esc(new Date(st.at).toISOString().replace('T', ' ').slice(0, 16))} UTC needs a look.</p>

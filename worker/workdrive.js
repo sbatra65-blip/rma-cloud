@@ -44,7 +44,7 @@ class WorkDrive {
     if (!res.ok) {
       const msg = data?.errors?.[0]?.title || data?.message || `HTTP ${res.status}`;
       if (res.status === 401 || res.status === 403 || /scope/i.test(msg)) throw err(403, /scope/i.test(msg) ? SCOPE_HELP : `WorkDrive refused (${msg}). Check that the folder is yours or that you can edit it, then press Back up now.`);
-      if (res.status === 507 || res.status === 509) throw err(507, 'Your WorkDrive storage is full.');
+      if (res.status === 507 || res.status === 509 || /storage.*(full|exceed|limit)|quota/i.test(msg)) throw err(507, 'Your Zoho WorkDrive storage is full. Buy more space in Zoho WorkDrive (Admin Console → Storage), then the backup carries on by itself.');
       throw err(502, `WorkDrive said: ${msg}`);
     }
     return data;
@@ -201,7 +201,23 @@ export const workdriveMethods = {
     } catch (e) {
       st.ok = false;
       st.error = String(e.message || e).slice(0, 300);
+      // WorkDrive storage full: tell the Admins once a day (the Worker sends the email). Nothing is marked as copied,
+      // so everything waiting goes up by itself on the next run after more space is bought.
+      if (e.status === 507) {
+        st.full = true;
+        if (this.wdMeta('full_alert') !== day) { st.alert = true; this.wdMeta('full_alert', day); }
+      }
       if (/folder|not found|does not exist|invalid/i.test(st.error)) this.sql.exec("DELETE FROM meta WHERE key LIKE 'wd:f:%'"); // folders moved: find them again next run
+    }
+    if (st.ok) this.wdMeta('full_alert', null);
+    // Weekly full copy problems: an error while it is running (once a day), or not finished 2 days after Sunday (once).
+    const wk = this.wdMeta('week');
+    if (wk && !this.wdMeta('week_done') && !st.alert) {
+      if (!st.ok && this.wdMeta('week_alert') !== day) { st.weeklyAlert = { day: wk, why: st.error }; this.wdMeta('week_alert', day); }
+      else if (st.ok && start - Date.parse(`${wk}T00:00:00+05:30`) > 2 * 86400e3 && this.wdMeta('week_late') !== wk) {
+        st.weeklyAlert = { day: wk, why: `The weekly full copy started on ${wk} is still not finished (${st.weekly?.left ?? '?'} files left).` };
+        this.wdMeta('week_late', wk);
+      }
     }
     this.wdMeta('last', JSON.stringify(st));
     return st;

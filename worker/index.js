@@ -9,7 +9,7 @@ import { companyFromToken } from './track.js';
 import { BACKUP_KEEP, backupCounts, base64, buildDataZip } from './backup.js';
 import { Offsite, istDay, offsiteConfig } from './offsite.js';
 import { GST_PCT, PERIODS, PLANS, checkPaymentSignature, checkWebhookSignature, createOrder, onlineReady, quote } from './billing.js';
-import { backupEmail, offsiteAlertEmail, paymentAlertEmail, paymentReceiptEmail, accessEmail, consoleInviteEmail, inviteEmail, inviteLink, oemEmailHtml, passwordChangedEmail, customerStatusEmail, providerDigestEmail, reminderEmail, oemChaseEmail, resetEmail, sendMail, signupAlertEmail, signupEmail, htmlToText } from './mail.js';
+import { backupEmail, workdriveFullEmail, workdriveWeeklyEmail, offsiteAlertEmail, paymentAlertEmail, paymentReceiptEmail, accessEmail, consoleInviteEmail, inviteEmail, inviteLink, oemEmailHtml, passwordChangedEmail, customerStatusEmail, providerDigestEmail, reminderEmail, oemChaseEmail, resetEmail, sendMail, signupAlertEmail, signupEmail, htmlToText } from './mail.js';
 import { smtpSend } from './smtp.js';
 import { timingSafeEqual, uuid } from './crypto.js';
 import defaultTemplate from './default-template.xlsx';
@@ -537,7 +537,11 @@ async function handle(request, env, ctx) {
   if (path === '/api/backup' && method === 'GET') return respond({ ...(await ccall(env, user, 'backupStatus')), r2: !!env.FILES });
   if (path === '/api/settings/workdrive' && method === 'GET') return respond(await ccall(env, user, 'wdSettings', {}));
   if (path === '/api/settings/workdrive' && method === 'PUT') return respond(await ccall(env, user, 'wdSave', await body(request)));
-  if (path === '/api/settings/workdrive/run' && method === 'POST') return respond(await ccall(env, user, 'wdRunNow', {}));
+  if (path === '/api/settings/workdrive/run' && method === 'POST') {
+    const r = await ccall(env, user, 'wdRunNow', {});
+    await workdriveAlert(env, user.companyId, r.result, url);
+    return respond(r);
+  }
   if (path === '/api/backup/data' && method === 'GET') {
     const data = await ccall(env, user, 'backupData', { download: true });
     return respond({ company: { name: user.companyName, code: user.companyCode }, exportedAt: new Date().toISOString(), ...data });
@@ -1381,12 +1385,26 @@ async function runBackups(env, appUrl) {
 
 // Backup to each company's own Zoho WorkDrive (worker/workdrive.js), for companies that turned it on.
 // Night runs every 10 minutes (01:30–05:20 IST) carry on until the day's copy and the Sunday full copy are complete.
+// WorkDrive full: email the company's Admins (the Durable Object allows this once a day).
+async function workdriveAlert(env, companyId, st, url = null) {
+  if (!st?.alert && !st?.weeklyAlert) return;
+  try {
+    const co = (await dcall(env, 'reminderRecipients', {})).find((c) => c.companyId === companyId);
+    const to = (co?.people || []).filter((p) => p.role === 'Admin').map((p) => p.email);
+    if (!to.length) return;
+    const appUrl = env.APP_URL || (url ? url.origin : 'https://www.trackmyrma.com');
+    const mail = (st.alert ? workdriveFullEmail : workdriveWeeklyEmail)({ appName: env.APP_NAME || 'TrackMyRMA', appUrl, companyName: co.name, st });
+    await sendMail(env, { to, ...mail });
+  } catch (e) { console.error('workdrive alert', e); }
+}
+
 async function runWorkDrive(env, { maxMs = 4 * 60e3 } = {}) {
   const start = Date.now();
   for (const c of await dcall(env, 'offsiteCompanies', {})) {
     if (!c.active || Date.now() - start > maxMs) continue;
     try {
       const r = await company(env, c.id).wdNight({ who: { companyId: c.id, code: c.code, name: c.name }, maxMs: Math.min(60e3, maxMs - (Date.now() - start)) });
+      await workdriveAlert(env, c.id, r);
       if (r && !r.skipped) console.log('workdrive', c.code, JSON.stringify({ ok: r.ok, up: r.uploaded, left: r.pending, weekly: r.weekly, error: r.error }));
     } catch (e) { console.error('workdrive', c.code, e); }
   }

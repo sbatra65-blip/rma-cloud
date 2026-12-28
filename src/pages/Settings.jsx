@@ -642,6 +642,7 @@ function WorkDrivePanel() {
           <button type="button" className="btn ghost small" disabled={!!busy} onClick={() => save(false)}>Turn off</button>
         </> : <button type="button" className="btn zoho small" disabled={!!busy || !folder.trim()} onClick={() => save(true)}>{busy === 'save' ? 'Saving…' : 'Turn on WorkDrive backup'}</button>}
       </div>
+      {last?.full && <div className="formerror" style={{ marginTop: 8 }}><b>Your Zoho WorkDrive storage is full.</b> The backup is paused until more space is bought (Zoho WorkDrive → Admin Console → Storage). Admins get an email once a day while it stays full. Everything waiting is copied automatically on the next run after that.</div>}
       {last && <p className={`small ${last.ok ? 'muted' : 'err-text'}`} style={{ marginTop: 8 }}>
         Last run {fmtMs(last.at, true)} ({last.how}{last.by ? `, ${last.by}` : ''}): {last.ok
           ? `${last.dataZip ? 'data ZIP saved, ' : ''}${last.uploaded} file${last.uploaded === 1 ? '' : 's'} copied${last.pending ? `, ${last.pending} still to copy` : ''}${last.weekly ? ` · Weekly full ${last.weekly.day}: ${last.weekly.done ? 'complete' : `${last.weekly.left} left`}` : ''}.`

@@ -1319,6 +1319,17 @@ console.log('Conversions with Zoho items and serials');
     ok(wr.uploaded > 0 && photosUp.length === wr.uploaded, 'photos and PDFs copied into the dated folder', `${wr.uploaded} / ${photosUp.length}`);
     r = await owner('POST', '/api/settings/workdrive/run', {});
     ok(r.data.result.ok && r.data.result.uploaded === 0 && !r.data.result.dataZip, 'second run the same day copies nothing again (incremental)', JSON.stringify(r.data.result));
+    // WorkDrive full: backup pauses, Admins are told (once a day), nothing is marked as copied
+    r = await owner('POST', '/api/masters/customers', { name: 'Full Drive Test Ltd' });
+    await fetch('http://127.0.0.1:8798/__workdrive?full=1');
+    await owner('PUT', '/api/settings/workdrive', { on: true, folder: 'WDROOTFOLDER02' }); // new folder: everything goes again
+    r = await owner('POST', '/api/settings/workdrive/run', {});
+    ok(r.status === 200 && r.data.result.ok === false && r.data.result.full === true && r.data.result.alert === true && /storage is full/i.test(r.data.result.error), 'WorkDrive full: backup stops and the Admin alert is raised', JSON.stringify(r.data.result));
+    r = await owner('POST', '/api/settings/workdrive/run', {});
+    ok(r.data.result.full === true && !r.data.result.alert, 'storage-full email at most once a day');
+    r = await owner('GET', '/api/settings/workdrive');
+    ok(r.data.last?.full === true, 'settings page shows WorkDrive is full');
+    await fetch('http://127.0.0.1:8798/__workdrive?full=0');
     await owner('PUT', '/api/settings/workdrive', { on: false, folder: 'WDROOTFOLDER01' });
   } finally { zmock.kill(); }
 }

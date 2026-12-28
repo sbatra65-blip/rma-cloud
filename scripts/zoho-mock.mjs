@@ -17,6 +17,7 @@ const serials = {
 };
 const adjustments = [];
 const wdNodes = [];
+const wdFull = { on: false };
 const dAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
 const INVOICES = [
   { invoice_id: '7001', invoice_number: 'IS-GST-2627-0101', date: dAgo(100), status: 'paid', customer_id: '6001', customer_name: 'Sharma Printer Care',
@@ -169,10 +170,10 @@ http.createServer((req, res) => {
   }
   if (u.pathname === '/__adjustments') return send(200, { code: 0, adjustments });
   // Zoho WorkDrive (folders + uploads), for the WorkDrive backup.
-  if (u.pathname === '/__workdrive') return send(200, { nodes: wdNodes });
+  if (u.pathname === '/__workdrive') { if (u.searchParams.has('full')) wdFull.on = u.searchParams.get('full') === '1'; return send(200, { nodes: wdNodes }); }
   { const mm = u.pathname.match(/^\/workdrive\/api\/v1\/files\/([\w]+)\/files$/);
     if (mm && req.method === 'GET') {
-      if (mm[1] !== 'WDROOTFOLDER01' && !wdNodes.some((n) => n.id === mm[1])) return send(404, { errors: [{ title: 'Invalid folder' }] });
+      if (!mm[1].startsWith('WDROOTFOLDER') && !wdNodes.some((n) => n.id === mm[1])) return send(404, { errors: [{ title: 'Invalid folder' }] });
       return send(200, { data: wdNodes.filter((n) => n.parent === mm[1]).map((n) => ({ id: n.id, attributes: { name: n.name, type: n.folder ? 'folder' : 'file' } })) });
     } }
   if (u.pathname === '/workdrive/api/v1/files' && req.method === 'POST') {
@@ -184,6 +185,7 @@ http.createServer((req, res) => {
     });
     return;
   }
+  if (u.pathname === '/workdrive/api/v1/upload' && req.method === 'POST' && wdFull.on) { req.resume(); return send(507, { errors: [{ id: 'F7005', title: 'Organization storage is full' }] }); }
   if (u.pathname === '/workdrive/api/v1/upload' && req.method === 'POST') {
     const chunks = []; req.on('data', (c) => chunks.push(c)); req.on('end', async () => {
       const fd = await new Request('http://x/', { method: 'POST', headers: { 'content-type': req.headers['content-type'] }, body: Buffer.concat(chunks) }).formData();
