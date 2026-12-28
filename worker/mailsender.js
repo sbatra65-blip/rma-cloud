@@ -83,7 +83,7 @@ export const mailSenderMethods = {
     const c = this.mailCfg();
     if (c.mode !== 'own') return { mode: 'app' };
     const blob = this.one("SELECT value FROM meta WHERE key = 'mail:pass'")?.value;
-    if (!blob) return { mode: 'app' };
+    if (!blob) return { mode: 'app', problem: 'The sending mailbox has no saved password. Enter it again in Company settings → Email sending.' };
     let pass;
     try { pass = await decryptSecret(blob, this.env.ENC_KEY); } catch { return { mode: 'app', problem: 'The saved email password could not be read. Enter it again in Company settings.' }; }
     return { mode: 'own', host: c.host, port: c.port, security: c.security, user: c.username, pass, fromEmail: c.fromEmail, fromName: c.fromName, fallback: c.fallback !== false };

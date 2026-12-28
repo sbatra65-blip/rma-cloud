@@ -198,7 +198,7 @@ export function PaidNew({ onChange }) {
           <div className="stack">{F('sn', 'Printer serial number', { className: 'upper', onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); checkPrinter(); } } }, { required: true })}
             <button type="button" className="btn ghost" disabled={busy === 'sn'} onClick={() => checkPrinter()}><Icon name="printer" size={18} /> {busy === 'sn' ? 'Checking…' : 'Check printer'}</button></div>
           <div className="stack">{F('gstin', 'Customer GSTIN', { className: 'upper', maxLength: 15, onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); checkCustomer(); } } })}
-            <button type="button" className="btn ghost" disabled={busy === 'gstin'} onClick={checkCustomer}><Icon name="search" size={18} /> {busy === 'gstin' ? 'Looking in Zoho…' : 'Check customer in Zoho'}</button></div>
+            <button type="button" className="btn zoho" disabled={busy === 'gstin'} onClick={checkCustomer}><Icon name="search" size={18} /> {busy === 'gstin' ? 'Looking in Zoho…' : 'Check customer in Zoho'}</button></div>
         </div>
         <div className="stack" aria-live="polite" style={{ marginTop: known ? 12 : 0 }}>
           {p && <KnownPrinter p={p} />}

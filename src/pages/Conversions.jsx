@@ -172,6 +172,7 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
   const [checks, setChecks] = useState([]);
   const [busy, setBusy] = useState(false);
   const [addVendor, setAddVendor] = useState(null); // { onDone }
+  const [zohoVendor, setZohoVendor] = useState(null); // { onDone }
   const [addModel, setAddModel] = useState(null);
   const models = useMemo(() => (boot.masters.models || []).filter((m) => m.active).map((m) => ({ id: m.id, label: m.code, sub: m.name })), [boot.masters.models]);
 
@@ -240,7 +241,11 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
     setErrors({});
     try {
       const r = await post(id ? `/api/conversions/${id}` : '/api/conversions', payload());
-      toast(`${r.conversion.conv_no} saved`);
+      const a = r.auto;
+      if (a?.sent) toast(`${r.conversion.conv_no} saved and sent to Zoho (${a.adjustment.ref || a.adjustment.id}). ${a.check?.ok ? 'Checked: Zoho matches the conversion.' : a.check?.notes?.length ? 'Check: Zoho does NOT match, see Zoho stock.' : ''}`, a.check && !a.check.ok);
+      else if (a && a.sent === false) toast(`${r.conversion.conv_no} saved. Not sent to Zoho: ${a.error || a.problems?.[0] || 'a check failed'}`, true);
+      else if (a?.checked) toast(`${r.conversion.conv_no} saved. ${a.checked.ok ? 'Zoho adjustment still matches.' : 'The Zoho adjustment no longer matches this conversion, see Zoho stock.'}`, a.checked.ok === false);
+      else toast(`${r.conversion.conv_no} saved`);
       navigate(`/conversions/${r.conversion.id}`, { replace: true });
     } catch (err) {
       setErrors({ form: err.message, ...(err.fields || {}) });
@@ -255,7 +260,8 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
         <option value="">Choose…</option>
         {vendors.filter((v) => v.active || v.id === value).map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
       </select>
-      <button type="button" className="iconbtn" title="Add a new vendor" aria-label={`Add a new vendor for ${label}`} onClick={() => setAddVendor({ onDone: (v) => onChange(v.id) })}><Icon name="plus" size={18} /></button>
+      <button type="button" className="btn zoho small" title="Find the vendor in Zoho Books" aria-label={`Find ${label} in Zoho`} onClick={() => setZohoVendor({ onDone: (v) => onChange(v.id) })}><Icon name="search" size={16} /> Zoho</button>
+      <button type="button" className="iconbtn" title="Add a new vendor by hand" aria-label={`Add a new vendor for ${label}`} onClick={() => setAddVendor({ onDone: (v) => onChange(v.id) })}><Icon name="plus" size={18} /></button>
     </div>
   );
 
@@ -355,10 +361,53 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
         <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : id ? 'Save changes' : 'Save conversion'}</button>
       </div>
 
+      {zohoVendor && <ZohoVendorDialog onClose={() => setZohoVendor(null)} onSaved={(v, list) => { setVendors(list); zohoVendor.onDone(v); setZohoVendor(null); reloadBoot?.(); toast(`${v.name} picked from Zoho`); }} />}
       {addVendor && <VendorDialog onClose={() => setAddVendor(null)} onSaved={(v, list) => { setVendors(list); addVendor.onDone(v); setAddVendor(null); reloadBoot?.(); toast(`${v.name} added to vendors`); }} />}
       {addModel && <EditDialog kind="models" record={{ active: true }} masters={boot.masters} onClose={() => setAddModel(null)}
         onSaved={async (rec) => { await reloadBoot(); addModel.onDone(rec?.code || ''); setAddModel(null); toast('Model added'); }} />}
     </form>
+  );
+}
+
+// Pick a supplier from Zoho Books: name, GSTIN, contact, email and phone come with it.
+function ZohoVendorDialog({ onClose, onSaved }) {
+  const [q, setQ] = useState('');
+  const [list, setList] = useState(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState('');
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function search(text) {
+    setQ(text);
+    clearTimeout(timer.current);
+    if (text.trim().length < 2) { setList(null); setNote(''); return; }
+    timer.current = setTimeout(async () => {
+      setBusy('search'); setNote('');
+      try { const r = await get(`/api/conversions/zoho/vendors?q=${encodeURIComponent(text.trim())}`); setList(r.vendors); if (!r.vendors.length) setNote('No vendor with that name in Zoho'); }
+      catch (e) { setList(null); setNote(e.message); } finally { setBusy(''); }
+    }, 350);
+  }
+  async function pick(v) {
+    setBusy(v.id);
+    try { const r = await post('/api/conversions/vendors/zoho', { zohoId: v.id }); onSaved(r.vendor, r.vendors); }
+    catch (e) { setNote(e.message); setBusy(''); }
+  }
+  return (
+    <Dialog open onClose={onClose} title="Find vendor in Zoho">
+      <div className="stack">
+        <Field label="Vendor name or GSTIN"><input type="search" value={q} onChange={(e) => search(e.target.value)} autoFocus placeholder="Type at least 2 letters…" /></Field>
+        {busy === 'search' && <p className="small muted" style={{ margin: 0 }}>Searching Zoho…</p>}
+        {note && <p className={`small ${/permission|grant|not set up|not connected/i.test(note) ? 'err-text' : 'muted'}`} style={{ margin: 0 }}>{note}</p>}
+        {list?.length > 0 && <ul className="zv-list">{list.map((v) => (
+          <li key={v.id}><button type="button" disabled={!!busy} onClick={() => pick(v)}>
+            <b>{v.name}{v.localId ? <span className="pill" style={{ marginLeft: 8 }}>In vendors</span> : null}</b>
+            <small className="muted">{[v.gstin && `GSTIN ${v.gstin}`, v.email, v.phone].filter(Boolean).join(' · ') || 'No GSTIN or contact in Zoho'}</small>
+            {busy === v.id && <small>Adding…</small>}
+          </button></li>))}</ul>}
+        <p className="small muted" style={{ margin: 0 }}>The vendor is added to Masters → Vendors with its GSTIN, contact, email and phone from Zoho. If it is already there, only empty fields are filled.</p>
+        <div className="row end"><button type="button" className="btn ghost" onClick={onClose}>Close</button></div>
+      </div>
+    </Dialog>
   );
 }
 
@@ -451,8 +500,8 @@ export function ConversionDetail({ user, id }) {
         );
       })}
 
-      {can.edit(user) && <EmailPanel conv={c} onChanged={setData} />}
       {can.edit(user) && <ZohoAdjPanel user={user} conv={c} onChanged={setData} />}
+      {can.edit(user) && <EmailPanel conv={c} onChanged={setData} />}
 
       {can.edit(user) && c.status !== 'CLOSED' && c.email_sent_at && (
         <section className="panel">
@@ -482,21 +531,31 @@ function ZohoAdjPanel({ user, conv, onChanged }) {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState('');
   const url = `/api/conversions/${conv.id}/zoho-adjustment`;
-  useEffect(() => { get('/api/settings/zoho-writeback').then((w) => setMode(w.mode)).catch(() => setMode('off')); }, []);
+  const [autoOn, setAutoOn] = useState(false);
+  useEffect(() => { get('/api/settings/zoho-writeback').then((w) => { setMode(w.mode); setAutoOn(!!w.auto); }).catch(() => setMode('off')); }, []);
   const waiting = !!conv.zoho_req_at && !conv.zoho_adj_id;
   useEffect(() => { if (waiting && mode && mode !== 'off' && !plan) preview(); }, [waiting, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const call = async (what, b, done) => {
     setBusy(what);
     try { const r = await post(url, b); done(r); } catch (e) { toast(e.message, true); } finally { setBusy(''); }
   };
+  let chkNotes = [];
+  try { chkNotes = JSON.parse(conv.zoho_chk_notes || '[]'); } catch { chkNotes = []; }
+  const checkBox = conv.zoho_chk_at ? (conv.zoho_chk_ok === '1'
+    ? <div className="notice zchk">Checked against this conversion {fmtDate(new Date(conv.zoho_chk_at).toISOString().slice(0, 10))}: Zoho matches (reference, date, items, quantities and serials). The OEM email can go.</div>
+    : <div className="formerror zchk"><b>Zoho does not match this conversion</b> (checked {fmtDate(new Date(conv.zoho_chk_at).toISOString().slice(0, 10))}):{chkNotes.map((n, i) => <div key={i}>{n}</div>)}<div className="small">Correct it in Zoho (or here), then press Check against Zoho. The OEM email waits until it matches.</div></div>)
+    : <p className="small muted zchk">Not checked against this conversion yet.</p>;
   if (conv.zoho_adj_id) {
     const [zl, zt] = zLabel(conv.zoho_adj_status);
     return <section className="panel"><div className="spread"><h2>Zoho stock</h2><span className={`pill ${zt}`}>{zl}</span></div>
-      <p className="small muted">Inventory adjustment <b className="mono">{conv.zoho_adj_ref || conv.zoho_adj_id}</b> · {conv.zoho_adj_mode === 'live' ? 'live books' : 'TEST organisation'} {conv.zoho_adj_org} · approved and sent by {conv.zoho_adj_by} · {fmtDate(new Date(conv.zoho_adj_at).toISOString().slice(0, 10))}{conv.zoho_req_by && conv.zoho_req_by !== conv.zoho_adj_by ? ` · prepared by ${conv.zoho_req_by}` : ''}.</p>
+      <p className="small muted">Inventory adjustment <b className="mono">{conv.zoho_adj_ref || conv.zoho_adj_id}</b> · {conv.zoho_adj_mode === 'live' ? 'live books' : 'TEST organisation'} {conv.zoho_adj_org} · {/\(auto\)$/.test(conv.zoho_adj_by || '') ? <>sent automatically on save by {conv.zoho_adj_by.replace(/ \(auto\)$/, '')}</> : <>approved and sent by {conv.zoho_adj_by}</>} · {fmtDate(new Date(conv.zoho_adj_at).toISOString().slice(0, 10))}{conv.zoho_req_by && conv.zoho_req_by !== conv.zoho_adj_by ? ` · prepared by ${conv.zoho_req_by}` : ''}.</p>
       {conv.zoho_adj_status !== 'adjusted' && <p className="small">Zoho has not adjusted the stock yet. Open it in Zoho (Items → Inventory Adjustments), then press <b>Check Zoho status</b>.</p>}
       {conv.zoho_adj_status === 'adjusted' && conv.zoho_adj_mode !== 'live' && <p className="small muted">Test organisation only, so this does not count towards Finished.</p>}
       <p className="small muted">Any correction is made in Zoho; TrackMyRMA never changes or deletes it.</p>
-      <div className="row" style={{ marginTop: 8 }}><button type="button" className="btn ghost small" disabled={busy === 'refresh'} onClick={() => call('refresh', { refresh: true }, (r) => { onChanged(r); toast(r.gone ? 'The adjustment is no longer in Zoho. You can prepare it again.' : 'Zoho status updated'); })}>{busy === 'refresh' ? 'Checking…' : 'Check Zoho status'}</button></div></section>;
+      {checkBox}
+      <div className="row" style={{ marginTop: 8 }}>
+        <button type="button" className="btn zoho small" disabled={busy === 'verify'} onClick={() => call('verify', { verify: true }, (r) => { get(`/api/conversions/${conv.id}`).then(onChanged).catch(() => {}); toast(r.ok ? 'Zoho matches the conversion' : `Zoho does not match: ${r.notes[0]}`, !r.ok); })}>{busy === 'verify' ? 'Checking…' : 'Check against Zoho'}</button>
+        <button type="button" className="btn zoho small" disabled={busy === 'refresh'} onClick={() => call('refresh', { refresh: true }, (r) => { onChanged(r); toast(r.gone ? 'The adjustment is no longer in Zoho. You can prepare it again.' : 'Zoho status updated'); })}>{busy === 'refresh' ? 'Checking…' : 'Check Zoho status'}</button></div></section>;
   }
   if (!mode || mode === 'off') return null;
   const key = (l) => `${l.liveItemId}|${l.sign}`;
@@ -513,9 +572,10 @@ function ZohoAdjPanel({ user, conv, onChanged }) {
         <span className={`pill ${waiting ? 'warn' : ''}`}>{waiting ? 'Waiting for approval' : mode === 'live' ? 'Live books' : 'Test organisation'}</span></div>
       {waiting
         ? <p className="small">Prepared by <b>{conv.zoho_req_by}</b> on {fmtDate(new Date(conv.zoho_req_at).toISOString().slice(0, 10))}. Nothing is in Zoho yet. {admin ? 'Check the lines, then approve to send it to Zoho.' : 'An Admin approves it before it goes to Zoho.'}</p>
-        : <p className="small muted">One inventory adjustment, reason PRINTER CONVERTED: old model and fitted parts go out, new model and removed parts come in, with their serials. It goes to Zoho only after an Admin approves it here.</p>}
+        : <p className="small muted">One inventory adjustment, reason PRINTER CONVERTED: old model and fitted parts go out, new model and removed parts come in, with their serials. {autoOn ? 'Saving the conversion sends it to Zoho automatically for users on the auto list; otherwise an Admin approves it here.' : 'It goes to Zoho only after an Admin approves it here.'}</p>}
+      {conv.zoho_auto_note && !waiting && <div className="formerror zchk"><b>Not sent to Zoho automatically</b> ({fmtDate(new Date(conv.zoho_auto_at).toISOString().slice(0, 10))}): {conv.zoho_auto_note} Fix it and save the conversion again, or send it for approval below.</div>}
       {conv.zoho_rej_at && !waiting && <p className="small warn-text">Last request withdrawn / rejected by {conv.zoho_rej_by}{conv.zoho_rej_note ? `: ${conv.zoho_rej_note}` : ''}.</p>}
-      {!plan && <div className="row" style={{ marginTop: 8 }}><button type="button" className="btn ghost" disabled={busy === 'plan'} onClick={preview}>{busy === 'plan' ? 'Checking Zoho…' : waiting ? 'Show lines' : 'Preview Zoho adjustment'}</button></div>}
+      {!plan && <div className="row" style={{ marginTop: 8 }}><button type="button" className="btn zoho" disabled={busy === 'plan'} onClick={preview}>{busy === 'plan' ? 'Checking Zoho…' : waiting ? 'Show lines' : 'Preview Zoho adjustment'}</button></div>}
       {plan && <>
         <p className="small" style={{ marginTop: 8 }}>Date <b>{fmtDate(plan.date)}</b> · reference <b className="mono">{plan.reference}</b>{plan.location ? <> · {plan.location}</> : null} · {plan.mode === 'live' ? 'live books' : 'TEST organisation'}<br /><span className="muted">{plan.description}</span></p>
         <div className="tablewrap"><table className="data">
@@ -529,11 +589,11 @@ function ZohoAdjPanel({ user, conv, onChanged }) {
         {plan.problems.length > 0 && <div className="formerror" style={{ marginTop: 8 }}>{plan.problems.map((p, i) => <div key={i}>{p}</div>)}</div>}
         {plan.ok && !plan.request?.changed && <div className="notice" style={{ marginTop: 8 }}>All checks passed against Zoho stock.</div>}
         <div className="row" style={{ marginTop: 10, alignItems: 'flex-end' }}>
-          <button type="button" className="btn ghost" disabled={busy === 'plan'} onClick={preview}>{busy === 'plan' ? 'Checking…' : 'Check again'}</button>
+          <button type="button" className="btn zoho" disabled={busy === 'plan'} onClick={preview}>{busy === 'plan' ? 'Checking…' : 'Check again'}</button>
           {!waiting && <button type="button" className={`btn ${admin ? 'ghost' : 'primary'}`} disabled={!plan.ok || busy === 'request'} onClick={() => call('request', { request: true, edits: editList() }, (r) => { setPlan(null); onChanged(r); toast('Sent for approval'); })}>{busy === 'request' ? 'Sending…' : 'Send for approval'}</button>}
           {admin && <>
             {plan.mode === 'live' && <Field label="Type LIVE to confirm"><input type="text" value={confirmLive} onChange={(e) => setConfirmLive(e.target.value)} style={{ width: 110 }} /></Field>}
-            <button type="button" className="btn primary" disabled={!plan.ok || plan.request?.changed || busy === 'post' || !liveOk} onClick={approve}>{busy === 'post' ? 'Sending…' : plan.mode === 'live' ? 'Approve and send to Zoho' : 'Approve and send to test organisation'}</button>
+            <button type="button" className="btn zoho" disabled={!plan.ok || plan.request?.changed || busy === 'post' || !liveOk} onClick={approve}>{busy === 'post' ? 'Sending…' : plan.mode === 'live' ? 'Approve and send to Zoho' : 'Approve and send to test organisation'}</button>
           </>}
         </div>
         {waiting && <div className="row" style={{ marginTop: 10, alignItems: 'flex-end' }}>
@@ -553,10 +613,13 @@ function EmailPanel({ conv, onChanged }) {
   const [excel, setExcel] = useState(true);
   const [busy, setBusy] = useState('');
   const [errors, setErrors] = useState({});
+  const [block, setBlock] = useState(null);
   const timer = useRef(null);
   useEffect(() => {
-    get(`/api/conversions/${conv.id}/email`).then((d) => setF({ to: d.to, cc: d.cc, subject: d.subject, intro: d.intro, closing: d.closing, lastTo: d.lastTo, bcc: d.bcc || [], from: d.from || '' })).catch((e) => toast(e.message, true));
+    get(`/api/conversions/${conv.id}/email`).then((d) => { setF({ to: d.to, cc: d.cc, subject: d.subject, intro: d.intro, closing: d.closing, lastTo: d.lastTo, bcc: d.bcc || [], from: d.from || '' }); setBlock(d.zohoBlock || null); }).catch((e) => toast(e.message, true));
   }, [conv.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The OEM email waits for the Zoho adjustment (when write-back is on): refresh the reason when the Zoho state changes.
+  useEffect(() => { get(`/api/conversions/${conv.id}/email`).then((d) => setBlock(d.zohoBlock || null)).catch(() => {}); }, [conv.zoho_adj_id, conv.zoho_chk_at, conv.zoho_chk_ok, conv.zoho_req_at]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!f) return undefined;
     clearTimeout(timer.current);
@@ -612,8 +675,9 @@ function EmailPanel({ conv, onChanged }) {
   return (
     <section className="panel">
       <div className="spread"><h2>Email to the OEM</h2>
-        {conv.email_sent_at && <span className="small muted">Sent {conv.email_count}× · last by {conv.email_sent_by} {conv.email_how === 'own' ? 'from own mailbox' : 'from the app'} to {conv.email_to}</span>}</div>
+        {conv.email_sent_at && <span className="small muted">Sent {conv.email_count}× · last by {conv.email_sent_by} {conv.email_how === 'own' ? '(marked as sent from own mail program)' : conv.email_how === 'mailbox' ? 'from the company mailbox' : "from TrackMyRMA's sender"} to {conv.email_to}</span>}</div>
       {errors.form && <div className="formerror">{errors.form}</div>}
+      {block && <div className="formerror" style={{ marginBottom: 8 }}><b>Zoho first:</b> {block}</div>}
       {f.from && <p className="small" style={{ margin: '4px 0 8px' }}>From <b className="mono">{f.from}</b> · replies go to {f.from}</p>}
       <div className="fields">
         <Field label="To" error={errors.to} hint={f.lastTo ? 'Same as the last conversion email — add more with a comma' : 'Separate addresses with commas'} className="wide"><input type="text" value={f.to} onChange={set('to')} /></Field>
@@ -626,12 +690,12 @@ function EmailPanel({ conv, onChanged }) {
       <label className="check"><input type="checkbox" checked={excel} onChange={(e) => setExcel(e.target.checked)} /> Attach the table as Excel ({conv.conv_no}.xlsx)</label>
       <div className="convpreview" aria-label="Email preview">{html ? <div dangerouslySetInnerHTML={{ __html: html }} /> : <Skeleton rows={2} />}</div>
       <div className="row" style={{ marginTop: 12 }}>
-        <button type="button" className="btn primary" disabled={!!busy || !built} onClick={send}><Icon name="mail" size={18} /> {busy === 'Sending…' ? busy : conv.email_sent_at ? 'Send again from the app' : 'Send from the app'}</button>
+        <button type="button" className="btn primary" disabled={!!busy || !built || !!block} onClick={send}><Icon name="mail" size={18} /> {busy === 'Sending…' ? busy : f.from ? (conv.email_sent_at ? 'Send again from my mailbox' : 'Send from my mailbox') : (conv.email_sent_at ? 'Send again from the app' : 'Send from the app')}</button>
         <button type="button" className="btn ghost" disabled={!built} onClick={copy}>Copy email</button>
         <button type="button" className="btn ghost" disabled={!built} onClick={eml}><Icon name="download" size={18} /> Open in my mailbox (.eml)</button>
-        <button type="button" className="btn ghost" disabled={!!busy} onClick={markOwn}>I sent it from my mailbox</button>
+        <button type="button" className="btn ghost" disabled={!!busy || !!block} onClick={markOwn}>I sent it from my mail program</button>
       </div>
-      <p className="small muted" style={{ marginTop: 6 }}>{f.from ? <>From the app: sent from <b>{f.from}</b> (Company settings → Sending mailbox). If that mailbox fails, nothing is sent and you see the error.</> : <>From the app: sent as "{'{your company}'} via TrackMyRMA", replies come to your company email. Set a sending mailbox in Company settings to send from your own address.</>} From your own mail program: open the .eml (or paste the copied email), send it, then press "I sent it from my mailbox".</p>
+      <p className="small muted" style={{ marginTop: 6 }}>{f.from ? <>From the app: sent from <b>{f.from}</b> (Company settings → Sending mailbox). If that mailbox fails, nothing is sent and you see the error.</> : <>From the app: sent as "{'{your company}'} via TrackMyRMA", replies come to your company email. Set a sending mailbox in Company settings to send from your own address.</>} From your own mail program: open the .eml (or paste the copied email), send it, then press "I sent it from my mail program".</p>
     </section>
   );
 }
@@ -702,7 +766,7 @@ function ZohoSerialPick({ itemId, value, onChange, onPick, onBlur, label }) {
         <input type="text" className="upper mono" value={value} aria-label={label} autoComplete="off"
           onChange={(e) => { onChange(e.target.value.toUpperCase()); if (state.list) setOpen(true); }}
           onFocus={() => state.list && setOpen(true)} onBlur={() => { setTimeout(() => setOpen(false), 150); onBlur?.(); }} />
-        {itemId && <button type="button" className="btn ghost small" onClick={() => load(!!state.list)} disabled={state.busy} title="Serials of this item in Zoho stock">
+        {itemId && <button type="button" className="btn zoho small" onClick={() => load(!!state.list)} disabled={state.busy} title="Serials of this item in Zoho stock">
           {state.busy ? 'Loading…' : state.list ? `In stock (${state.list.length})` : 'Zoho stock'}</button>}
       </div>
       {state.err && <small className="err-text">{state.err}</small>}

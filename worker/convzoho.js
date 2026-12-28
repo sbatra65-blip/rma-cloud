@@ -20,6 +20,9 @@ export function migrateConvZoho(sql) {
   for (const c of ['zoho_adj_id', 'zoho_adj_ref', 'zoho_adj_org', 'zoho_adj_mode', 'zoho_adj_by', 'zoho_adj_status', 'zoho_req_by', 'zoho_req_lines', 'zoho_req_edits', 'zoho_req_mode', 'zoho_rej_by', 'zoho_rej_note']) if (!cols.includes(c)) sql.exec(`ALTER TABLE conversions ADD COLUMN ${c} TEXT`);
   if (!cols.includes('zoho_adj_at')) sql.exec('ALTER TABLE conversions ADD COLUMN zoho_adj_at INTEGER');
   for (const c of ['finished_at', 'zoho_req_at', 'zoho_rej_at']) if (!cols.includes(c)) sql.exec(`ALTER TABLE conversions ADD COLUMN ${c} INTEGER`);
+  // Auto send (Dec 2026) and the cross-check of the adjustment saved in Zoho against the conversion.
+  for (const c of ['zoho_auto_at', 'zoho_chk_at']) if (!cols.includes(c)) sql.exec(`ALTER TABLE conversions ADD COLUMN ${c} INTEGER`);
+  for (const c of ['zoho_auto_note', 'zoho_chk_ok', 'zoho_chk_notes']) if (!cols.includes(c)) sql.exec(`ALTER TABLE conversions ADD COLUMN ${c} TEXT`);
 }
 
 export const convZohoMethods = {
@@ -27,7 +30,10 @@ export const convZohoMethods = {
     this.convReady(); migrateConvZoho(this.sql);
     const g = (k) => this.one('SELECT value FROM meta WHERE key = ?', `zwb:${k}`)?.value || '';
     const mode = MODES.includes(g('mode')) ? g('mode') : 'off';
-    return { mode, testOrg: g('test_org'), locationId: g('location_id'), locationName: g('location_name'), liveOrg: String(this.settings().zoho_org_id || '') };
+    let autoUsers = [];
+    try { autoUsers = JSON.parse(g('auto_users') || '[]'); } catch { autoUsers = []; }
+    return { mode, testOrg: g('test_org'), locationId: g('location_id'), locationName: g('location_name'), liveOrg: String(this.settings().zoho_org_id || ''),
+      auto: g('auto') === 'on', autoUsers: Array.isArray(autoUsers) ? autoUsers.map(String) : [] };
   },
   zwbSettings() { return this.zwbGet(); },
   zwbSave(user, b = {}) {
@@ -39,7 +45,11 @@ export const convZohoMethods = {
     const set = (k, v) => this.sql.exec('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', `zwb:${k}`, String(v ?? ''));
     set('mode', mode); set('test_org', testOrg);
     set('location_id', String(b.locationId || '').replace(/\D/g, '').slice(0, 30)); set('location_name', String(b.locationName || '').slice(0, 120));
-    this.audit(user, 'zoho_writeback', 'settings', null, { mode, testOrg: testOrg || null });
+    const auto = b.auto === true && mode !== 'off';
+    const autoUsers = [...new Set((Array.isArray(b.autoUsers) ? b.autoUsers : []).map((x) => String(x).replace(/[^\w*-]/g, '').slice(0, 40)).filter(Boolean))].slice(0, 200);
+    if (auto && !autoUsers.length) throw err(422, 'Choose who can send conversions to Zoho automatically (or Everyone).');
+    set('auto', auto ? 'on' : 'off'); set('auto_users', JSON.stringify(autoUsers));
+    this.audit(user, 'zoho_writeback', 'settings', null, { mode, testOrg: testOrg || null, auto, autoUsers });
     return this.zwbGet();
   },
   async zwbZoho() {
@@ -56,13 +66,8 @@ export const convZohoMethods = {
     return { locations: await (org ? z.forOrg(org) : z).locations() };
   },
 
-  // Builds the adjustment lines from a conversion and checks them against Zoho stock. Changes nothing.
-  async convZohoPlan(user, { id, edits }) {
-    this.convReady(); migrateConvZoho(this.sql);
-    const c = this.convRow(id);
-    if (c.zoho_adj_id) throw err(409, `Already written to Zoho (${c.zoho_adj_ref || c.zoho_adj_id}, ${c.zoho_adj_mode}).`);
-    if (!Array.isArray(edits) && c.zoho_req_edits) { try { edits = JSON.parse(c.zoho_req_edits); } catch { edits = []; } }
-    const { z, w } = await this.zwbZoho();
+  // The adjustment lines a conversion needs (no Zoho calls): old model −1 / new model +1, part fitted −1 / part removed +1.
+  convZohoBuild(c) {
     const printers = this.all('SELECT * FROM conversion_printers WHERE conversion_id = ? ORDER BY seq', c.id);
     const problems = [];
     const lines = new Map(); // key: sku/item + sign
@@ -88,6 +93,17 @@ export const convZohoMethods = {
         if (x.action !== 'ADDED') add({ id: x.old_item_id, sku: x.old_item_sku, name: x.old_item_name }, +1, x.old_sn, `${p.printer_sn} ${x.part} removed`);
       }
     }
+    return { printers, problems, lines };
+  },
+
+  // Builds the adjustment lines from a conversion and checks them against Zoho stock. Changes nothing.
+  async convZohoPlan(user, { id, edits }) {
+    this.convReady(); migrateConvZoho(this.sql);
+    const c = this.convRow(id);
+    if (c.zoho_adj_id) throw err(409, `Already written to Zoho (${c.zoho_adj_ref || c.zoho_adj_id}, ${c.zoho_adj_mode}).`);
+    if (!Array.isArray(edits) && c.zoho_req_edits) { try { edits = JSON.parse(c.zoho_req_edits); } catch { edits = []; } }
+    const { z, w } = await this.zwbZoho();
+    const { printers, problems, lines } = this.convZohoBuild(c);
     let list = [...lines.values()];
     // Serials edited in the preview (only serial lists can change, same count).
     if (Array.isArray(edits)) {
@@ -175,6 +191,12 @@ export const convZohoMethods = {
     }
     if (!plan.ok) throw err(422, `Fix these first: ${plan.problems.join(' ')}`, { plan });
     if (plan.mode === 'live' && confirm !== 'LIVE') throw err(422, 'Type LIVE to confirm writing to your live Zoho books.');
+    const r = await this.convZohoSend(user, id, plan, user.name);
+    const check = await this.convZohoVerify(user, { id }).catch((e) => ({ error: e.message }));
+    return { ...this.convGet(user, { id }), adjustment: { id: r.id, ref: r.ref, mode: plan.mode, status: r.status }, check };
+  },
+
+  async convZohoSend(user, id, plan, by) {
     const c = this.convRow(id);
     const { z, w } = await this.zwbZoho();
     const r = await z.createAdjustment({
@@ -182,11 +204,85 @@ export const convZohoMethods = {
       lines: plan.lines.map((l) => ({ itemId: l.itemId, qty: l.qty, serials: l.serials })),
     });
     this.sql.exec('UPDATE conversions SET zoho_adj_id = ?, zoho_adj_ref = ?, zoho_adj_org = ?, zoho_adj_mode = ?, zoho_adj_at = ?, zoho_adj_by = ?, zoho_adj_status = ? WHERE id = ?',
-      r.id, r.ref, plan.org, plan.mode, Date.now(), user.name, r.status || 'unknown', c.id);
+      r.id, r.ref, plan.org, plan.mode, Date.now(), by, r.status || 'unknown', c.id);
     this.sql.exec('UPDATE conversions SET zoho_req_edits = NULL WHERE id = ?', c.id);
-    this.audit(user, 'zoho_adjustment', 'conversion', c.id, { conv_no: c.conv_no, mode: plan.mode, org: plan.org, zoho_id: r.id, status: r.status, lines: plan.lines.length });
+    this.audit(user, 'zoho_adjustment', 'conversion', c.id, { conv_no: c.conv_no, mode: plan.mode, org: plan.org, zoho_id: r.id, status: r.status, lines: plan.lines.length, by });
     this.convFinishCheck(c.id);
-    return { ...this.convGet(user, { id: c.id }), adjustment: { id: r.id, ref: r.ref, mode: plan.mode, status: r.status } };
+    return r;
+  },
+
+  // Auto send (Company settings → Write conversions to Zoho → Send automatically). Runs after a conversion is saved
+  // by a user on the auto list: checks Zoho stock, creates the adjustment, reads it back and compares it with the conversion.
+  // If any check fails nothing is sent; the reason is shown on the conversion and it can go the normal approval way.
+  async convAutoRun(user, { id }) {
+    this.convReady(); migrateConvZoho(this.sql);
+    const w = this.zwbGet();
+    const c = this.convRow(id);
+    if (w.mode === 'off') return null;
+    if (c.zoho_adj_id) return { checked: await this.convZohoVerify(user, { id }).catch((e) => ({ error: e.message })) }; // already in Zoho: re-check after the edit
+    if (!w.auto || !(w.autoUsers.includes('*') || w.autoUsers.includes(String(user.userId)))) return null;
+    if (c.zoho_req_at) return null; // waiting for an Admin: leave it to them
+    let plan;
+    try { plan = await this.convZohoPlan(user, { id }); } catch (e) { plan = { ok: false, problems: [e.message] }; }
+    if (!plan.ok) {
+      const note = plan.problems.join(' ').slice(0, 1500);
+      this.sql.exec('UPDATE conversions SET zoho_auto_at = ?, zoho_auto_note = ? WHERE id = ?', Date.now(), note, c.id);
+      this.audit(user, 'zoho_auto_stopped', 'conversion', c.id, { conv_no: c.conv_no, problems: plan.problems.slice(0, 10) });
+      return { sent: false, problems: plan.problems };
+    }
+    const r = await this.convZohoSend(user, id, plan, `${user.name} (auto)`);
+    this.sql.exec('UPDATE conversions SET zoho_auto_at = ?, zoho_auto_note = NULL WHERE id = ?', Date.now(), c.id);
+    const check = await this.convZohoVerify(user, { id }).catch((e) => ({ error: e.message }));
+    return { sent: true, adjustment: { id: r.id, ref: r.ref, mode: plan.mode, status: r.status }, check };
+  },
+
+  // Reads the adjustment saved in Zoho and compares it line by line with what the conversion needs:
+  // reference, date, reason, every item, quantity and serial. Saves the result on the conversion.
+  async convZohoVerify(user, { id }) {
+    this.convReady(); migrateConvZoho(this.sql);
+    const c = this.convRow(id);
+    if (!c.zoho_adj_id) throw err(422, 'Nothing has been sent to Zoho for this conversion yet.');
+    if (this.env.ZOHO_DEV_BASE) useZohoDev(this.env.ZOHO_DEV_BASE);
+    const base = await this.zoho();
+    const z = String(c.zoho_adj_org) === String(this.settings().zoho_org_id || '') ? base : base.forOrg(c.zoho_adj_org);
+    const a = await z.adjustmentGet(c.zoho_adj_id);
+    const notes = [];
+    if (!a) notes.push('The adjustment is no longer in Zoho.');
+    else {
+      if (String(a.reference || '') !== c.conv_no) notes.push(`Reference in Zoho is "${a.reference || '—'}", expected ${c.conv_no}.`);
+      if (a.date && a.date !== c.done_date) notes.push(`Date in Zoho is ${a.date}, conversion date is ${c.done_date}.`);
+      if (a.reason && a.reason.toUpperCase() !== 'PRINTER CONVERTED') notes.push(`Reason in Zoho is "${a.reason}".`);
+      const { problems, lines } = this.convZohoBuild(c);
+      for (const p of problems) notes.push(`Conversion: ${p}`);
+      // Live books match by item id; a test organisation has its own ids, so match by part code (SKU).
+      const live = c.zoho_adj_mode === 'live';
+      const k = (x, sign) => `${live ? x.itemId : String(x.sku || '').toUpperCase()}|${sign}`;
+      const want = new Map([...lines.values()].map((l) => [k({ itemId: l.liveItemId, sku: l.sku }, l.sign), l]));
+      const got = new Map();
+      for (const l of a.lines) {
+        const key = k(l, l.qty > 0 ? 'in' : 'out');
+        const g = got.get(key) || { ...l, qty: 0, serials: [] };
+        g.qty += l.qty; g.serials.push(...l.serials.map(snUp));
+        got.set(key, g);
+      }
+      for (const [key, wl] of want) {
+        const g = got.get(key);
+        const label = wl.sku || wl.name;
+        if (!g) { notes.push(`${label} ${wl.qty > 0 ? '+' : ''}${wl.qty}: missing in Zoho.`); continue; }
+        if (g.qty !== wl.qty) notes.push(`${label}: quantity in Zoho ${g.qty}, conversion needs ${wl.qty}.`);
+        const ws = [...wl.serials].map(snUp).sort(); const gs = [...g.serials].sort();
+        const miss = ws.filter((x) => !gs.includes(x)); const extra = gs.filter((x) => !ws.includes(x));
+        if (miss.length) notes.push(`${label}: serial${miss.length > 1 ? 's' : ''} not in Zoho: ${miss.join(', ')}.`);
+        if (extra.length) notes.push(`${label}: serial${extra.length > 1 ? 's' : ''} in Zoho but not in the conversion: ${extra.join(', ')}.`);
+      }
+      for (const [key, g] of got) if (!want.has(key)) notes.push(`${g.sku || g.name || g.itemId} ${g.qty > 0 ? '+' : ''}${g.qty}: in Zoho but not in the conversion.`);
+      if (a.status && a.status !== c.zoho_adj_status) this.sql.exec('UPDATE conversions SET zoho_adj_status = ? WHERE id = ?', a.status, c.id);
+    }
+    const okAll = notes.length === 0;
+    this.sql.exec('UPDATE conversions SET zoho_chk_at = ?, zoho_chk_ok = ?, zoho_chk_notes = ? WHERE id = ?', Date.now(), okAll ? '1' : '0', JSON.stringify(notes.slice(0, 50)), c.id);
+    if (!okAll) this.audit(user, 'zoho_check_mismatch', 'conversion', c.id, { conv_no: c.conv_no, notes: notes.slice(0, 10) });
+    this.convFinishCheck(c.id);
+    return { ok: okAll, notes, status: a?.status || null };
   },
 
   // Reads the adjustment's status back from Zoho (after you approve / convert it there).
@@ -209,8 +305,26 @@ export const convZohoMethods = {
       this.sql.exec('UPDATE conversions SET zoho_adj_status = ? WHERE id = ?', r.status, c.id);
       this.audit(user, 'zoho_adjustment_status', 'conversion', c.id, { conv_no: c.conv_no, status: r.status });
     }
+    await this.convZohoVerify(user, { id: c.id }).catch(() => null);
     this.convFinishCheck(c.id);
     return this.convGet(user, { id: c.id });
+  },
+
+  // While Zoho write-back is on, the OEM email waits until the adjustment is in Zoho and matches the conversion.
+  convEmailBlock(id) {
+    migrateConvZoho(this.sql);
+    if (this.zwbGet().mode === 'off') return null;
+    const c = this.convRow(id);
+    if (!c.zoho_adj_id) return c.zoho_req_at ? 'The Zoho inventory adjustment is waiting for an Admin to approve it. The OEM email can go once it is in Zoho and checked.'
+      : 'First create the inventory adjustment in Zoho (Zoho stock, above). The OEM email can go once it is in Zoho and checked against this conversion.';
+    if (c.zoho_chk_ok !== '1') return c.zoho_chk_at ? 'The adjustment in Zoho does not match this conversion. Correct it in Zoho (or the conversion), then press "Check against Zoho".'
+      : 'Press "Check against Zoho" above to compare the adjustment in Zoho with this conversion first.';
+    return null;
+  },
+  convEmailGate(user, { id }) {
+    const why = this.convEmailBlock(id);
+    if (why) throw err(409, why);
+    return { ok: true };
   },
 
   // Finished = email sent and the Zoho adjustment is adjusted (in the live books). OEM acknowledgement still closes it.

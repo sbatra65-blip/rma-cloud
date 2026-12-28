@@ -1264,3 +1264,17 @@ input, select, textarea { transition: border-color var(--d-fast), box-shadow var
 .rm-marked > * { min-width: 0; }
 .rm-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
 .rm-row .rm-what { flex: 1 1 260px; min-width: 0; color: inherit; overflow-wrap: anywhere; }
+
+/* One colour for every button that reads from or writes to Zoho */
+.btn.zoho { background: #0b6bcb; border-color: #0b6bcb; color: #fff; }
+.btn.zoho:hover:not(:disabled) { background: #0957a6; border-color: #0957a6; color: #fff; }
+.btn.zoho:disabled { opacity: .6; }
+.zoho-key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: #0b6bcb; vertical-align: -1px; margin-right: 4px; }
+/* Conversion form: parts removed light red, parts added light green */
+.convprinter .cvside.out, .cvside.out { background: color-mix(in srgb, #dc2626 9%, var(--surface)); border-color: color-mix(in srgb, #dc2626 30%, var(--line)); }
+.convprinter .cvside.in, .cvside.in { background: color-mix(in srgb, #16a34a 9%, var(--surface)); border-color: color-mix(in srgb, #16a34a 30%, var(--line)); }
+.cvside table.cvlines input, .cvside table.cvlines select { background: var(--surface); }
+.zv-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; max-height: 50vh; overflow: auto; }
+.zv-list button { width: 100%; text-align: left; display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: inherit; cursor: pointer; }
+.zv-list button:hover { border-color: #0b6bcb; }
+.zchk { margin-top: 8px; }

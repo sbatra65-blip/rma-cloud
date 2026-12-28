@@ -309,7 +309,7 @@ function ZohoSettings({ s0, reloadBoot }) {
         <button type="button" className="btn primary" disabled={busy === 'connect' || !code.trim()} onClick={() => act('connect', () => post('/api/settings/zoho/connect', { grant_code: code })).then((r) => r && setCode(''))}>{busy === 'connect' ? 'Connecting…' : 'Connect'}</button>
       </div>
       <div className="row" style={{ marginTop: 12 }}>
-        <button type="button" className="btn ghost small" disabled={!st.connected || busy === 'test'} onClick={() => act('test', () => post('/api/settings/zoho/test'))}>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>
+        <button type="button" className="btn zoho small" disabled={!st.connected || busy === 'test'} onClick={() => act('test', () => post('/api/settings/zoho/test'))}>{busy === 'test' ? 'Testing…' : 'Test connection'}</button>
         {(st.connected || st.secret) && <button type="button" className="btn danger small" disabled={busy === 'dis'} onClick={() => { if (confirm('Disconnect Zoho Books for this company? The saved secret and token are deleted.')) act('dis', () => del('/api/settings/zoho')); }}>Disconnect</button>}
       </div>
       {st.connected && <p className="small muted" style={{ marginTop: 10 }}>Writing conversions to Zoho is in <a href="/automations#zoho">Automations</a>.</p>}
@@ -358,7 +358,7 @@ export function WarrantyPanel() {
         {w.last ? ` Last read ${new Date(w.last.at).toLocaleString('en-IN')}: ${w.last.invoices} invoices.` : ''}</p>
       <div className="row" style={{ marginTop: 8 }}>
         <button type="button" className="btn ghost small" disabled={busy === 'save'} onClick={() => save()}>Save rules</button>
-        <button type="button" className="btn ghost small" disabled={busy === 'sync'} onClick={sync}>{busy === 'sync' ? 'Reading Zoho…' : 'Read invoices now'}</button>
+        <button type="button" className="btn zoho small" disabled={busy === 'sync'} onClick={sync}>{busy === 'sync' ? 'Reading Zoho…' : 'Read invoices now'}</button>
         <button type="button" className={`btn small ${w.on ? 'ghost' : 'primary'}`} disabled={busy === 'save'} onClick={() => save(!w.on)}>{w.on ? 'Turn off' : 'Turn on'}</button>
       </div>
     </section>
@@ -464,8 +464,13 @@ export function ZohoWritebackPanel() {
   const [w, setW] = useState(null);
   const [locs, setLocs] = useState(null);
   const [busy, setBusy] = useState('');
-  useEffect(() => { get('/api/settings/zoho-writeback').then(setW).catch(() => setW({ mode: 'off', testOrg: '', locationId: '', locationName: '' })); }, []);
+  const [users, setUsers] = useState([]);
+  useEffect(() => { get('/api/settings/zoho-writeback').then(setW).catch(() => setW({ mode: 'off', testOrg: '', locationId: '', locationName: '', auto: false, autoUsers: [] })); }, []);
+  useEffect(() => { get('/api/admin/users').then((r) => setUsers((r.users || []).filter((u) => !u.disabled && u.role !== 'Viewer'))).catch(() => {}); }, []);
   if (!w) return null;
+  const autoUsers = w.autoUsers || [];
+  const everyone = autoUsers.includes('*');
+  const toggleUser = (id) => setW({ ...w, autoUsers: autoUsers.includes(id) ? autoUsers.filter((x) => x !== id) : [...autoUsers.filter((x) => x !== '*'), id] });
   const set = (k) => (e) => setW({ ...w, [k]: e.target.value });
   async function loadLocs() {
     setBusy('locs');
@@ -488,10 +493,18 @@ export function ZohoWritebackPanel() {
         {w.mode !== 'off' && <Field label="Warehouse / location" hint={w.locationName || 'Blank = Zoho default'}>
           {locs ? <select value={w.locationId} onChange={(e) => { const l = locs.find((x) => x.id === e.target.value); setW({ ...w, locationId: e.target.value, locationName: l?.name || '' }); }}>
             <option value="">Zoho default</option>{locs.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</select>
-            : <button type="button" className="btn ghost small" disabled={busy === 'locs' || (w.mode === 'test' && !w.testOrg)} onClick={loadLocs}>{busy === 'locs' ? 'Loading…' : 'Load locations'}</button>}
+            : <button type="button" className="btn zoho small" disabled={busy === 'locs' || (w.mode === 'test' && !w.testOrg)} onClick={loadLocs}>{busy === 'locs' ? 'Loading…' : 'Load locations'}</button>}
         </Field>}
       </div>
-      {w.mode !== 'off' && <div className="notice" style={{ marginTop: 8 }}>Staff prepare the adjustment and send it for approval. It goes to Zoho only when an Admin approves it in TrackMyRMA, after a fresh stock check. Zoho then adjusts stock at once.{w.mode === 'live' ? ' Live: approving also needs typing LIVE.' : ''}</div>}
+      {w.mode !== 'off' && <div style={{ marginTop: 12 }}>
+        <label className="check"><input type="checkbox" checked={!!w.auto} onChange={(e) => setW({ ...w, auto: e.target.checked })} /> <b>Send automatically when a conversion is saved</b></label>
+        <p className="small muted" style={{ margin: '4px 0 6px' }}>For the users ticked below, saving a conversion checks Zoho stock and, if every check passes, creates the adjustment in Zoho at once (no Admin approval). TrackMyRMA then reads the saved adjustment back from Zoho and compares the reference, date, items, quantities and serials with the conversion. If a check fails, nothing is sent and the reason shows on the conversion.</p>
+        {w.auto && <div className="stack" style={{ gap: 4 }}>
+          <label className="check"><input type="checkbox" checked={everyone} onChange={(e) => setW({ ...w, autoUsers: e.target.checked ? ['*'] : [] })} /> Everyone who can edit conversions</label>
+          {!everyone && users.map((u) => <label key={u.id} className="check"><input type="checkbox" checked={autoUsers.includes(String(u.id))} onChange={() => toggleUser(String(u.id))} /> {u.name} <span className="muted small">({u.role})</span></label>)}
+        </div>}
+      </div>}
+      {w.mode !== 'off' && <div className="notice" style={{ marginTop: 8 }}>The OEM email for a conversion waits until its adjustment is in Zoho and matches the conversion. Without auto send, staff prepare the adjustment and send it for approval. It goes to Zoho only when an Admin approves it in TrackMyRMA, after a fresh stock check. Zoho then adjusts stock at once.{w.mode === 'live' ? ' Live: approving also needs typing LIVE.' : ''}</div>}
       <div className="row" style={{ marginTop: 10 }}><button type="button" className="btn primary small" disabled={busy === 'save'} onClick={save}>{busy === 'save' ? 'Saving…' : 'Save'}</button></div>
     </div>
   );

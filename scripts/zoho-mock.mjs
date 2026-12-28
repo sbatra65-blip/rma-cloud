@@ -35,6 +35,9 @@ const CONTACTS = [
 CONTACTS.push({ contact_id: '6010', contact_name: 'Sample Garments LLP', company_name: 'Sample Garments LLP', contact_type: 'customer', gst_no: '09AAAPX0001A1ZH', email: 'accounts@garments.example', mobile: '9800000010',
   billing_address: { address: 'Plot 0, Sample Road', city: 'Noida', state: 'Uttar Pradesh', zip: '201301', country: 'India' }, contact_persons: [{ first_name: 'Rakesh', last_name: '', email: 'rakesh@garments.example', mobile: '9800000011', is_primary_contact: true }] });
 CONTACTS.push({ contact_id: '6011', contact_name: 'Sample Garments LLP (vendor)', company_name: 'Sample Garments LLP', contact_type: 'vendor', gst_no: '09AAAPX0001A1ZH', billing_address: {} });
+// Suppliers (vendors) for the conversion form.
+CONTACTS.push({ contact_id: '6020', contact_name: 'Printronix India Pvt Ltd', company_name: 'Printronix India Pvt Ltd', contact_type: 'vendor', gst_no: '29AABCP1234Q1Z2', email: 'sales@printronix.example', mobile: '9845000000',
+  billing_address: { address: 'Whitefield', city: 'Bengaluru', state: 'Karnataka', zip: '560066', country: 'India' }, contact_persons: [{ first_name: 'Anil', last_name: 'Kumar', email: 'anil@printronix.example', mobile: '9845000001', is_primary_contact: true }] });
 const estimates = []; const state = { noPiScope: false, failPi: false, delay: 0 };
 http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -176,6 +179,13 @@ http.createServer((req, res) => {
     return send(200, { code: 0 });
   }
   { const mm = u.pathname.match(/^\/inventory\/v1\/inventoryadjustments\/(\w+)$/);
-    if (mm && req.method === 'GET') { const a = adjustments.find((x) => x.id === mm[1]); return a ? send(200, { code: 0, inventory_adjustment: { inventory_adjustment_id: a.id, reference_number: a.body.reference_number, status: a.status } }) : send(404, { code: 1002, message: 'Inventory adjustment does not exist.' }); } }
+    if (mm && req.method === 'GET') {
+      const a = adjustments.find((x) => x.id === mm[1]);
+      if (!a) return send(404, { code: 1002, message: 'Inventory adjustment does not exist.' });
+      return send(200, { code: 0, inventory_adjustment: { inventory_adjustment_id: a.id, reference_number: a.body.reference_number, status: a.status, date: a.body.date, reason: a.body.reason,
+        line_items: (a.body.line_items || []).map((l) => ({ item_id: l.item_id, sku: items.find((i) => i.item_id === l.item_id)?.sku || '', name: items.find((i) => i.item_id === l.item_id)?.name || '', quantity_adjusted: l.quantity_adjusted, serial_numbers: (l.serial_numbers || []).map((x) => (a.tamper && x === a.tamper ? 'TAMPERED1' : x)) })) } });
+    } }
+  // Test helper: change one serial in a saved adjustment, to see the cross-check catch it.
+  if (u.pathname === '/__tamper') { const a = adjustments.find((x) => x.id === u.searchParams.get('id')); if (a) a.tamper = u.searchParams.get('sn'); return send(200, { code: 0 }); }
   send(404, { code: 1, message: 'not found' });
 }).listen(port, '127.0.0.1', () => console.log(`zoho mock on ${port}`));

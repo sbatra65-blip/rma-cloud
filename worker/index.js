@@ -128,6 +128,18 @@ async function ccall(env, user, method, args) {
   if (r.error) raise(r);
   return r.data;
 }
+// After a conversion is saved: auto send to Zoho (when switched on for this user), or re-check an adjustment already there.
+async function convAuto(env, user, saved) {
+  const id = saved?.conversion?.id;
+  if (!id) return saved;
+  try {
+    const auto = await ccall(env, user, 'convAutoRun', { id });
+    if (!auto) return saved;
+    return { ...(await ccall(env, user, 'convGet', { id })), auto };
+  } catch (e) {
+    return { ...(await ccall(env, user, 'convGet', { id }).catch(() => saved)), auto: { sent: false, error: e.message } };
+  }
+}
 
 // Emails to OEMs and customers on behalf of a company: through the company's own mailbox when it has set one up
 // (Company settings > Email sending), otherwise through TrackMyRMA's sender. If the own mailbox fails and the company
@@ -135,9 +147,15 @@ async function ccall(env, user, method, args) {
 const htmlEsc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 async function companyMail(env, companyId, msg, { companyName, noFallback = false } = {}) {
   let cfg = { mode: 'app' };
-  try { cfg = (await company(env, companyId).internalCall('mailSenderSecret', {})).data || cfg; } catch (e) { console.error('mail cfg', e); }
+  try {
+    const got = await company(env, companyId).internalCall('mailSenderSecret', {});
+    cfg = got.data || { mode: 'app', problem: 'The sending mailbox settings could not be read. Try again, or check Company settings → Email sending.' };
+  } catch (e) { console.error('mail cfg', e); cfg = { mode: 'app', problem: 'The sending mailbox settings could not be read. Try again.' }; }
   const record = (r) => company(env, companyId).internalCall('mailSenderResult', r).catch(() => {});
   const toText = [...(msg.to ? [].concat(msg.to) : []), ...(msg.cc || [])].join(', ');
+  // A company mailbox is set up but cannot be used right now: for emails that must come from that mailbox
+  // (OEM emails, noFallback), stop with the reason instead of quietly sending from TrackMyRMA's address.
+  if (cfg.problem && noFallback) { await record({ ok: false, error: cfg.problem, via: 'own', to: toText }); return { ok: false, error: cfg.problem, via: 'own' }; }
   if (cfg.mode === 'own') {
     const r = await smtpSend(cfg, {
       to: [].concat(msg.to || []), cc: msg.cc || [], bcc: msg.bcc || [], replyTo: msg.replyTo && msg.replyTo !== cfg.fromEmail ? msg.replyTo : null,
@@ -897,7 +915,10 @@ async function handle(request, env, ctx) {
   if (path.startsWith('/api/conversions')) {
     const q = Object.fromEntries(url.searchParams);
     if (path === '/api/conversions' && method === 'GET') return respond(await ccall(env, user, 'convList', q));
-    if (path === '/api/conversions' && method === 'POST') return respond(await ccall(env, user, 'convSave', await body(request)));
+    if (path === '/api/conversions' && method === 'POST') {
+      const saved = await ccall(env, user, 'convSave', await body(request));
+      return respond(await convAuto(env, user, saved));
+    }
     if (path === '/api/conversions/serial' && method === 'GET') return respond(await ccall(env, user, 'convSerialInfo', { sn: q.sn }));
     // Zoho lookups for the conversion form (read only): items by name/SKU, then that item's serials in stock.
     if (path === '/api/conversions/zoho/items' && method === 'GET') return respond(await ccall(env, user, 'convZohoItems', { q: q.q }));
@@ -905,13 +926,18 @@ async function handle(request, env, ctx) {
     m = path.match(/^\/api\/conversions\/(\d{1,12})\/zoho-adjustment$/);
     if (m && method === 'POST') {
       const b = await body(request);
-      return respond(await ccall(env, user, b.refresh ? 'convZohoRefresh' : b.request ? 'convZohoRequest' : b.cancel ? 'convZohoCancel' : b.post ? 'convZohoPost' : 'convZohoPlan', { id: m[1], edits: b.edits, confirm: b.confirm, note: b.note }));
+      return respond(await ccall(env, user, b.verify ? 'convZohoVerify' : b.refresh ? 'convZohoRefresh' : b.request ? 'convZohoRequest' : b.cancel ? 'convZohoCancel' : b.post ? 'convZohoPost' : 'convZohoPlan', { id: m[1], edits: b.edits, confirm: b.confirm, note: b.note }));
     }
     if (path === '/api/conversions/check' && method === 'POST') return respond(await ccall(env, user, 'convCheck', await body(request)));
     if (path === '/api/conversions/vendors' && method === 'POST') return respond(await ccall(env, user, 'convVendorAdd', await body(request)));
+    if (path === '/api/conversions/zoho/vendors' && method === 'GET') return respond(await ccall(env, user, 'convZohoVendors', { q: q.q }));
+    if (path === '/api/conversions/vendors/zoho' && method === 'POST') return respond(await ccall(env, user, 'convVendorFromZoho', await body(request)));
     m = path.match(/^\/api\/conversions\/(\d{1,12})$/);
     if (m && method === 'GET') return respond(await ccall(env, user, 'convGet', { id: m[1] }));
-    if (m && method === 'POST') return respond(await ccall(env, user, 'convSave', { ...(await body(request)), id: m[1] }));
+    if (m && method === 'POST') {
+      const saved = await ccall(env, user, 'convSave', { ...(await body(request)), id: m[1] });
+      return respond(await convAuto(env, user, saved));
+    }
     if (m && method === 'DELETE') return respond(await ccall(env, user, 'convDelete', { id: m[1] }));
     m = path.match(/^\/api\/conversions\/(\d{1,12})\/ack$/);
     if (m && method === 'POST') return respond(await ccall(env, user, 'convAck', { ...(await body(request)), id: m[1] }));
@@ -922,6 +948,7 @@ async function handle(request, env, ctx) {
       const b = await body(request, 6 * 1024 * 1024);
       const built = await ccall(env, user, 'convEmailBuild', { id: m[1], intro: String(b.intro || '').slice(0, 4000), closing: String(b.closing || '').slice(0, 1000) });
       if (m[2] === 'preview') return respond(built);
+      await ccall(env, user, 'convEmailGate', { id: m[1] }); // Zoho adjustment first, when write-back is on
       const subject = String(b.subject || '').trim().slice(0, 300);
       if (!subject) throw new ValidationError({ subject: 'Enter a subject' });
       const to = splitEmails(b.to || '');
@@ -940,7 +967,7 @@ async function handle(request, env, ctx) {
         if (!sent.ok) return respond({ error: sent.error }, 502);
         sentInfo = sent;
       }
-      const rec = await ccall(env, user, 'convEmailRecord', { id: m[1], to: to.join(', '), cc: cc.join(', '), subject, how: m[2] === 'own' ? 'own' : 'app', closing: b.closing });
+      const rec = await ccall(env, user, 'convEmailRecord', { id: m[1], to: to.join(', '), cc: cc.join(', '), subject, how: m[2] === 'own' ? 'own' : sentInfo?.via === 'own' ? 'mailbox' : 'app', closing: b.closing });
       return respond(sentInfo ? { ...rec, via: sentInfo.via, warning: sentInfo.warning } : rec);
     }
     return err(404, 'Not found');

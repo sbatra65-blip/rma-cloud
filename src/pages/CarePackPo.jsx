@@ -110,7 +110,7 @@ export default function CarePackPo({ user, id }) {
           <div className="stack">
             <div className="row" style={{ alignItems: 'flex-end' }}>
               <Field label="PO number (blank = list recent OEM POs)" className="wide"><input type="text" value={zq} onChange={(e) => setZq(e.target.value)} /></Field>
-              <button type="button" className="btn primary" disabled={busy === 'zoho'} onClick={() => findZoho(zq.trim())}>{busy === 'zoho' ? 'Searching…' : 'Find'}</button>
+              <button type="button" className="btn zoho" disabled={busy === 'zoho'} onClick={() => findZoho(zq.trim())}>{busy === 'zoho' ? 'Searching…' : 'Find'}</button>
             </div>
             {zpos && (
               <div className="tablewrap" style={{ boxShadow: 'none', maxHeight: 300 }}><table className="data">

@@ -227,7 +227,7 @@ export default function CarePackRegister({ user, boot }) {
             <Field label="Sales invoice number in Zoho Books" error={errors.zoho} className="wide">
               <input type="text" value={zohoNo} onChange={(e) => { setZohoNo(e.target.value); touched.current = true; }} placeholder={`${boot.settings?.invoice_prefix || boot.settings?.cpSettings?.invoice_prefix || 'INV-'}0001`} />
             </Field>
-            <button type="button" className="btn primary" disabled={busy === 'zoho'} onClick={loadZoho}>{busy === 'zoho' ? 'Loading…' : 'Load invoice'}</button>
+            <button type="button" className="btn zoho" disabled={busy === 'zoho'} onClick={loadZoho}>{busy === 'zoho' ? 'Loading…' : 'Load invoice'}</button>
           </div>
         )}
         {mode === 'zoho' && zohoInfo && <p className="small muted" style={{ marginTop: 8 }}>Zoho invoice {zohoInfo.invoiceNumber} · {zohoInfo.status} · total {zohoInfo.total?.toLocaleString('en-IN')}{zohoInfo.irn ? ' · has IRN' : ''}</p>}

@@ -1221,16 +1221,57 @@ console.log('Conversions with Zoho items and serials');
     r = await owner('POST', liveUrl, { request: true });
     ok(r.status === 200 && r.data.conversion.zoho_req_mode === 'live', 'live conversion sent for approval');
     r = await owner('POST', `/api/conversions/${lc.id}/email/own`, { to: 'oem@example.com', cc: '', subject: 'Printer T6204e Printer Converted to T6304e_T6EV3422511084' });
-    ok(r.data.conversion?.status === 'SENT', 'email sent but Zoho not approved yet: not finished', JSON.stringify(r.data.conversion || r.data).slice(0, 200));
+    ok(r.status === 409 && /waiting for an Admin/.test(r.data.error || ''), 'OEM email waits until the Zoho adjustment is in Zoho', JSON.stringify(r.data).slice(0, 200));
+    r = await owner('GET', `/api/conversions/${lc.id}/email`);
+    ok(/waiting for an Admin/.test(r.data.zohoBlock || ''), 'email form says why it waits');
     r = await owner('POST', liveUrl, { post: true });
     ok(r.status === 422 && /LIVE/.test(r.data.error || ''), 'live books need typing LIVE');
     r = await owner('POST', liveUrl, { post: true, confirm: 'LIVE' });
-    ok(r.status === 200 && r.data.conversion.zoho_adj_mode === 'live' && r.data.conversion.status === 'FINISHED' && r.data.conversion.finished_at, 'Admin approved in live books + email sent = Finished', JSON.stringify(r.data).slice(0, 300));
+    ok(r.status === 200 && r.data.conversion.zoho_adj_mode === 'live' && r.data.check?.ok === true && r.data.conversion.zoho_chk_ok === '1', 'Admin approved in live books; adjustment read back and matches', JSON.stringify(r.data.check || r.data).slice(0, 300));
+    r = await owner('POST', `/api/conversions/${lc.id}/email/own`, { to: 'oem@example.com', cc: '', subject: 'Printer T6204e Printer Converted to T6304e_T6EV3422511084' });
+    ok(r.status === 200 && r.data.conversion.status === 'FINISHED' && r.data.conversion.finished_at, 'checked adjustment + OEM email = Finished', JSON.stringify(r.data.conversion || r.data).slice(0, 300));
     ok((await (await fetch('http://127.0.0.1:8798/__adjustments')).json()).adjustments.at(-1).org === '422206824', 'live adjustment went to the live organisation');
     r = await owner('GET', '/api/conversions');
     ok(r.data.rows.find((x) => x.id === lc.id)?.zoho_adj_status === 'adjusted', 'list shows the Zoho status');
     r = await owner('GET', `/api/conversions/${lc.id}/email`);
     ok(r.status === 200 && 'from' in r.data, 'email defaults say which mailbox sends', JSON.stringify(r.data).slice(0, 200));
+
+    // Vendors straight from Zoho
+    r = await owner('GET', '/api/conversions/zoho/vendors?q=printronix');
+    const zv = (r.data.vendors || [])[0];
+    ok(r.status === 200 && zv?.name === 'Printronix India Pvt Ltd' && zv.gstin === '29AABCP1234Q1Z2' && !zv.localId, 'vendors found in Zoho', JSON.stringify(r.data));
+    r = await owner('POST', '/api/conversions/vendors/zoho', { zohoId: zv.id });
+    const lv = r.data.vendor;
+    ok(r.status === 200 && lv?.name === 'Printronix India Pvt Ltd' && lv.gstin === '29AABCP1234Q1Z2' && lv.contact_name === 'Anil Kumar' && lv.email === 'anil@printronix.example' && lv.zoho_id === '6020', 'Zoho vendor added with GSTIN, contact, email', JSON.stringify(r.data.vendor));
+    r = await owner('POST', '/api/conversions/vendors/zoho', { zohoId: zv.id });
+    ok(r.data.vendor.id === lv.id && r.data.vendors.filter((v) => v.name === lv.name).length === 1, 'picking it again links the same vendor');
+    r = await owner('GET', '/api/conversions/zoho/vendors?q=printronix');
+    ok(r.data.vendors[0].localId === lv.id, 'Zoho list shows it is already in Vendors');
+
+    // Auto send: saved conversion goes to Zoho, is read back and compared
+    r = await owner('PUT', '/api/settings/zoho-writeback', { mode: 'live', auto: true, autoUsers: [] });
+    ok(r.status === 422 && /Choose who/.test(r.data.error || ''), 'auto send needs a list of users');
+    r = await owner('PUT', '/api/settings/zoho-writeback', { mode: 'live', auto: true, autoUsers: ['*'] });
+    ok(r.status === 200 && r.data.auto === true && r.data.autoUsers[0] === '*', 'auto send switched on for everyone', JSON.stringify(r.data));
+    r = await owner('POST', '/api/conversions', { conversion: { done_date: '2026-12-02', types: ['Model change'] }, printers: [
+      { printer_sn: 'T6EV3422603072', model_from: 'T6204e', model_to: 'T6304e', vendor_id: lv.id, from_item: { id: t62.id, sku: t62.sku, name: t62.name }, to_item: { id: '1002', sku: 'T6E3X4-F101-00', name: 'T6304e' }, parts: [] }] });
+    const ac = r.data.conversion;
+    ok(r.status === 200 && r.data.auto?.sent === true && r.data.auto.check?.ok === true && ac.zoho_adj_id && /\(auto\)/.test(ac.zoho_adj_by) && ac.zoho_chk_ok === '1' && ac.printers[0].vendor_name === 'Printronix India Pvt Ltd',
+      'saved conversion sent to Zoho automatically and checked', JSON.stringify(r.data.auto || r.data).slice(0, 400));
+    r = await owner('GET', `/api/conversions/${ac.id}/email`);
+    ok(r.data.zohoBlock === null, 'OEM email allowed once the adjustment matches');
+    await fetch(`http://127.0.0.1:8798/__tamper?id=${ac.zoho_adj_id}&sn=T6EV3422603072`);
+    r = await owner('POST', `/api/conversions/${ac.id}/zoho-adjustment`, { verify: true });
+    ok(r.status === 200 && r.data.ok === false && r.data.notes.some((n) => /TAMPERED1/.test(n)), 'cross-check catches a serial changed in Zoho', JSON.stringify(r.data));
+    r = await owner('POST', `/api/conversions/${ac.id}/email/own`, { to: 'oem@example.com', cc: '', subject: 'x' });
+    ok(r.status === 409 && /does not match/.test(r.data.error || ''), 'OEM email blocked while Zoho does not match');
+    r = await owner('POST', '/api/conversions', { conversion: { done_date: '2026-12-03', types: ['Model change'] }, printers: [
+      { printer_sn: 'NOTINZOHO99', model_from: 'T6204e', model_to: 'T6304e', from_item: { id: t62.id, sku: t62.sku, name: t62.name }, to_item: { id: '1002', sku: 'T6E3X4-F101-00', name: 'T6304e' }, parts: [] }] });
+    ok(r.status === 200 && r.data.auto?.sent === false && r.data.auto.problems.some((p) => /not in Zoho stock/.test(p)) && !r.data.conversion.zoho_adj_id && r.data.conversion.zoho_auto_note, 'auto send stops (nothing sent) when a stock check fails', JSON.stringify(r.data.auto || r.data).slice(0, 300));
+    r = await owner('PUT', '/api/settings/zoho-writeback', { mode: 'live', auto: true, autoUsers: ['nobody'] });
+    r = await owner('POST', '/api/conversions', { conversion: { done_date: '2026-12-04', types: ['Model change'] }, printers: [
+      { printer_sn: 'T6EV3422999999', model_from: 'T6204e', model_to: 'T6304e', from_item: { id: t62.id, sku: t62.sku, name: t62.name }, to_item: { id: '1002', sku: 'T6E3X4-F101-00', name: 'T6304e' }, parts: [] }] });
+    ok(r.status === 200 && !r.data.auto && !r.data.conversion.zoho_adj_id, 'user not on the auto list: nothing sent');
     await owner('PUT', '/api/settings/zoho-writeback', { mode: 'off' });
   } finally { zmock.kill(); }
 }

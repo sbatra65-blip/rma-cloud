@@ -204,6 +204,28 @@ export class Zoho {
     }
   }
 
+  // One adjustment in full (date, reason, reference and every line with its serials) for the cross-check. null = gone.
+  async adjustmentGet(id) {
+    try {
+      const d = await this.callInventory(`inventoryadjustments/${encodeURIComponent(id)}`);
+      const a = d.inventory_adjustment || {};
+      const sers = (x) => (Array.isArray(x) ? x : String(x || '').split(',')).map((s) => (typeof s === 'object' ? str(s.serial_number ?? s.serialnumber ?? s.name) : str(s))).map((s) => String(s || '').trim()).filter(Boolean);
+      return {
+        status: String(a.status || '').toLowerCase() || 'unknown', reference: str(a.reference_number), date: str(a.date), reason: str(a.reason),
+        lines: (a.line_items || []).map((l) => ({ itemId: str(l.item_id), sku: str(l.sku) || '', name: str(l.name) || '', qty: Number(l.quantity_adjusted) || 0, serials: sers(l.serial_numbers) })),
+      };
+    } catch (e) {
+      if (/not exist|not found|invalid.*id|HTTP 404/i.test(String(e.message))) return null;
+      throw e;
+    }
+  }
+
+  // Suppliers (Zoho Books contacts of type vendor) for the conversion form.
+  async vendorSearch(text) {
+    const d = await this.call('GET', 'contacts', { query: { contact_type: 'vendor', search_text: String(text || '').slice(0, 100), per_page: 25, filter_by: 'Status.Active' } });
+    return (d.contacts || []).map((c) => ({ id: str(c.contact_id), name: str(c.contact_name) || str(c.company_name), company: str(c.company_name), gstin: str(c.gst_no), email: str(c.email), phone: str(c.mobile) || str(c.phone) }));
+  }
+
   // Items whose name or SKU matches the text (for picking part codes).
   async itemSearch(text) {
     const d = await this.call('GET', 'items', { query: { search_text: String(text || '').slice(0, 100), per_page: 50, filter_by: 'Status.Active' } });

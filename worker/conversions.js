@@ -54,6 +54,7 @@ export const conversionMethods = {
     };
     addCols('conversion_printers', ['from_item_id', 'from_item_sku', 'from_item_name', 'to_item_id', 'to_item_sku', 'to_item_name']);
     addCols('conversion_parts', ['old_item_id', 'old_item_sku', 'old_item_name', 'new_item_id', 'new_item_sku', 'new_item_name']);
+    addCols('vendors', ['zoho_id']);
     this.sql.exec('CREATE INDEX IF NOT EXISTS conv_printer_sn ON conversion_printers(printer_sn_norm)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS conv_part_new ON conversion_parts(new_sn_norm)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS conv_part_old ON conversion_parts(old_sn_norm)');
@@ -85,6 +86,42 @@ export const conversionMethods = {
     const vendor = this.one('SELECT * FROM vendors WHERE id = last_insert_rowid()');
     this.audit(user, 'create', 'vendors', vendor.id, { name: v.name });
     return { vendor, vendors: this.vendorList() };
+  },
+  // Suppliers straight from Zoho Books (contacts of type vendor), so nobody has to type them.
+  async convZohoVendors(user, { q }) {
+    this.convReady();
+    const text = String(q || '').trim();
+    if (text.length < 2) return { vendors: [] };
+    if (this.env.ZOHO_DEV_BASE) (await import('./zoho.js')).useZohoDev(this.env.ZOHO_DEV_BASE);
+    const z = await this.zoho();
+    const local = this.vendorList();
+    const list = await z.vendorSearch(text);
+    return { vendors: list.map((v) => ({ ...v, localId: (local.find((l) => l.zoho_id === v.id) || local.find((l) => l.name.toLowerCase() === String(v.name || '').toLowerCase()))?.id || null })) };
+  },
+  // Picks a Zoho vendor: adds it to Masters → Vendors with GSTIN, contact, email and phone from Zoho,
+  // or links the vendor already there (only empty fields are filled; nothing typed by hand is overwritten).
+  async convVendorFromZoho(user, { zohoId }) {
+    this.convReady();
+    const zid = String(zohoId || '').replace(/\D/g, '').slice(0, 30);
+    if (!zid) throw new ValidationError({ zohoId: 'Choose a vendor from Zoho' });
+    if (this.env.ZOHO_DEV_BASE) (await import('./zoho.js')).useZohoDev(this.env.ZOHO_DEV_BASE);
+    const z = await this.zoho();
+    const d = await z.customerGet(zid);
+    if (!d) throw new ValidationError({ zohoId: 'That vendor is no longer in Zoho' });
+    const gstin = /^[0-9A-Z]{15}$/.test(String(d.gstin || '').toUpperCase()) ? String(d.gstin).toUpperCase() : null;
+    const email = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(d.email || '') ? d.email : null;
+    const v = { name: clean(d.name, 200), gstin, contact_name: clean(d.contactName, 150) || null, email, phone: clean(d.phone, 40) || null };
+    let row = this.one('SELECT * FROM vendors WHERE zoho_id = ?', zid) || this.one('SELECT * FROM vendors WHERE name = ? COLLATE NOCASE', v.name);
+    if (row) {
+      this.sql.exec(`UPDATE vendors SET zoho_id = ?, gstin = COALESCE(NULLIF(gstin, ''), ?), contact_name = COALESCE(NULLIF(contact_name, ''), ?),
+        email = COALESCE(NULLIF(email, ''), ?), phone = COALESCE(NULLIF(phone, ''), ?), active = 1 WHERE id = ?`, zid, v.gstin, v.contact_name, v.email, v.phone, row.id);
+    } else {
+      this.sql.exec('INSERT INTO vendors (name, gstin, contact_name, email, phone, active, created_at, zoho_id) VALUES (?,?,?,?,?,1,?,?)',
+        v.name, v.gstin, v.contact_name, v.email, v.phone, Date.now(), zid);
+      row = this.one('SELECT * FROM vendors WHERE id = last_insert_rowid()');
+      this.audit(user, 'create', 'vendors', row.id, { name: v.name, from: 'zoho' });
+    }
+    return { vendor: this.one('SELECT * FROM vendors WHERE id = ?', row.id), vendors: this.vendorList() };
   },
   saveVendor(user, r, id) {
     this.convReady();
@@ -371,6 +408,7 @@ export const conversionMethods = {
       // Sent from the company sending mailbox (e.g. jagdish@); replies go to that same mailbox.
       from: (() => { const m = this.mailSenderGet(); return m.mode === 'own' && m.fromEmail ? m.fromEmail : null; })(),
       bcc: String(this.settings().oem_rma_email_bcc || '').split(/[,;\s]+/).map((e) => e.trim()).filter(Boolean),
+      zohoBlock: this.convEmailBlock(id),
     };
   },
   // The table columns follow the emails sent before; extra columns appear only when used.
@@ -416,9 +454,9 @@ export const conversionMethods = {
     const now = Date.now();
     this.sql.exec(`UPDATE conversions SET email_to = ?, email_cc = ?, email_subject = ?, email_sent_at = ?, email_sent_by = ?, email_how = ?, email_count = email_count + 1,
       status = CASE WHEN status IN ('CLOSED', 'FINISHED') THEN status ELSE 'SENT' END, updated_at = ?, updated_by = ? WHERE id = ?`,
-    String(to || '').slice(0, 1000), String(cc || '').slice(0, 1000), String(subject || '').slice(0, 300), now, user.name, how === 'own' ? 'own' : 'app', now, user.name, c.id);
+    String(to || '').slice(0, 1000), String(cc || '').slice(0, 1000), String(subject || '').slice(0, 300), now, user.name, ['own', 'mailbox'].includes(how) ? how : 'app', now, user.name, c.id);
     if (closing) this.sql.exec('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', `conv_sign:${user.userId || user.email || user.name}`, String(closing).slice(0, 1000));
-    this.audit(user, 'email', 'conversion', c.id, { conv_no: c.conv_no, how: how === 'own' ? 'own mailbox' : 'app', to, cc });
+    this.audit(user, 'email', 'conversion', c.id, { conv_no: c.conv_no, how: how === 'own' ? 'marked as sent from own mail program' : how === 'mailbox' ? 'company mailbox' : 'TrackMyRMA sender', to, cc });
     this.convFinishCheck(c.id);
     return this.convGet(user, { id: c.id });
   },

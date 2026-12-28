@@ -424,7 +424,7 @@ function ActionDialog({ action, ticket, settings, onClose, after }) {
             <Field label="Delivery challan number" hint="From Zoho Books or your challan book"><input type="text" value={d.challan_number} onChange={set('challan_number')} /></Field>
             <Field label="Challan date"><input type="date" max={todayISO()} value={d.challan_date} onChange={set('challan_date')} /></Field>
           </div>
-          {challanOk && <div><button type="button" className="btn ghost small" disabled={challanBusy} onClick={makeChallan}><Icon name="file" size={16} /> {challanBusy ? 'Creating…' : 'Create delivery challan in Zoho Books'}</button>
+          {challanOk && <div><button type="button" className="btn zoho small" disabled={challanBusy} onClick={makeChallan}><Icon name="file" size={16} /> {challanBusy ? 'Creating…' : 'Create delivery challan in Zoho Books'}</button>
             <p className="muted small" style={{ marginTop: 4 }}>The Zoho challan PDF is attached to this RMA automatically.</p></div>}
           <Field label="Delivery challan PDF" hint={challanPdf ? `${challanPdf.name} · attached when you save` : 'Optional: attach the signed or printed challan (PDF, up to 10 MB)'}>
             <input type="file" accept="application/pdf,.pdf" onChange={(e) => setChallanPdf(e.target.files[0] || null)} />
