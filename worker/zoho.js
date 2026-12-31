@@ -304,8 +304,28 @@ export class Zoho {
   }
   async customerSearch(text) {
     const d = await this.call('GET', 'contacts', { query: { contact_type: 'customer', search_text: text, per_page: 20, filter_by: 'Status.Active' } });
-    return (d.contacts || []).map((c) => ({ id: str(c.contact_id), name: str(c.contact_name) || str(c.company_name), company: str(c.company_name), email: str(c.email), phone: str(c.mobile) || str(c.phone) }));
+    return (d.contacts || []).map((c) => ({ id: str(c.contact_id), name: str(c.contact_name) || str(c.company_name), company: str(c.company_name), email: str(c.email), phone: str(c.mobile) || str(c.phone), gstin: str(c.gst_no) }));
   }
+  // The purchase bill a serial number came in on: newest bills for that item first, matched on the line's serials.
+  // null = not on any bill (e.g. opening stock). Needs ZohoBooks.bills.READ.
+  async billForSerial(itemId, serial, { maxBills = 25 } = {}) {
+    const want = String(serial || '').trim().toUpperCase();
+    if (!itemId || !want) return null;
+    let d;
+    try { d = await this.call('GET', 'bills', { query: { item_id: itemId, per_page: 50, sort_column: 'date', sort_order: 'D', filter_by: 'Status.All' } }); }
+    catch (e) {
+      if (/scope|not authori[sz]ed|permission|57\b|code 57/i.test(String(e.message))) throw Object.assign(new Error('The Zoho connection cannot read bills yet. Company settings → Zoho & care packs: generate a new grant code with the scope shown there (it now includes ZohoBooks.bills.READ) and click Connect again.'), { status: 403 });
+      throw e;
+    }
+    const sers = (x) => (Array.isArray(x) ? x : String(x || '').split(',')).map((s) => (typeof s === 'object' ? str(s.serial_number ?? s.serialnumber ?? s.name) : str(s))).map((s) => String(s || '').trim().toUpperCase()).filter(Boolean);
+    for (const b of (d.bills || []).slice(0, maxBills)) {
+      const { bill } = await this.call('GET', `bills/${b.bill_id}`);
+      const line = (bill?.line_items || []).find((l) => (!l.item_id || String(l.item_id) === String(itemId)) && sers(l.serial_numbers).includes(want));
+      if (line) return { billId: str(bill.bill_id), billNumber: str(bill.bill_number), reference: str(bill.reference_number), date: str(bill.date), vendorId: str(bill.vendor_id), vendorName: str(bill.vendor_name) };
+    }
+    return null;
+  }
+
   async customerGet(id) {
     const { contact: c } = await this.call('GET', `contacts/${id}`);
     if (!c) return null;

@@ -16,6 +16,12 @@ const serials = {
   2002: ['1T262802966', '1T262802969'],
 };
 const adjustments = [];
+const BILLS = [
+  { bill_id: '7001', bill_number: 'AISPL/0236', reference_number: 'PO-00012', date: '2026-12-12', vendor_id: '6020', vendor_name: 'Printronix India Pvt Ltd',
+    line_items: [{ item_id: '1001', name: 'T6204e', quantity: 2, serial_numbers: ['T6EV3422506097', 'T6EV3422511084'] }] },
+  { bill_id: '7000', bill_number: 'AISPL/0101', date: '2026-10-01', vendor_id: '6020', vendor_name: 'Printronix India Pvt Ltd',
+    line_items: [{ item_id: '1001', name: 'T6204e', quantity: 1, serial_numbers: 'T6EV3422603072' }] },
+];
 const wdNodes = [];
 const wdFull = { on: false };
 const dAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
@@ -101,6 +107,12 @@ http.createServer((req, res) => {
     const q = (u.searchParams.get('search_text') || '').toLowerCase();
     return send(200, { code: 0, items: items.filter((i) => i.name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q)) });
   }
+  // Purchase bills (for "where did this printer serial come from")
+  if (u.pathname === '/books/v3/bills') {
+    const list = BILLS.filter((b) => !u.searchParams.get('item_id') || b.line_items.some((l) => l.item_id === u.searchParams.get('item_id')));
+    return send(200, { code: 0, bills: list.map(({ line_items: _l, ...b }) => b), page_context: { has_more_page: false } });
+  }
+  { const mb = u.pathname.match(/^\/books\/v3\/bills\/(\w+)$/); if (mb) { const b = BILLS.find((x) => x.bill_id === mb[1]); return b ? send(200, { code: 0, bill: b }) : send(404, { code: 1002, message: 'Bill does not exist.' }); } }
   if (u.pathname === '/inventory/v1/items/serialnumbers') {
     const id = u.searchParams.get('item_id');
     if (id === '9999') return send(401, { code: 57, message: 'You are not authorized to perform this operation (invalid oauth scope)' });

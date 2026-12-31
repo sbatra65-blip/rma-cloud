@@ -1275,6 +1275,21 @@ console.log('Conversions with Zoho items and serials');
     r = await owner('GET', '/api/conversions/zoho/vendors?q=printronix');
     ok(r.data.vendors[0].localId === lv.id, 'Zoho list shows it is already in Vendors');
 
+    // Customer from Zoho; purchase bill (supplier, bill no., date) from the printer serial
+    r = await owner('GET', '/api/conversions/zoho/customers?q=garments');
+    ok(r.status === 200 && r.data.customers?.[0]?.name === 'Sample Garments LLP' && r.data.customers[0].gstin === '09AAAPX0001A1ZH', 'customers searched in Zoho', JSON.stringify(r.data).slice(0, 200));
+    if (r.data.customers?.[0]) {
+      const cd = await owner('GET', `/api/conversions/zoho/customers?id=${r.data.customers[0].id}`);
+      ok(cd.status === 200 && cd.data.customer?.name, 'customer details from Zoho', JSON.stringify(cd.data).slice(0, 200));
+    }
+    r = await owner('GET', '/api/conversions/zoho/serial-bill?item=1001&sn=T6EV3422511084');
+    ok(r.status === 200 && r.data.found && r.data.bill.billNumber === 'AISPL/0236' && r.data.bill.date === '2026-12-12' && r.data.vendor?.name === 'Printronix India Pvt Ltd' && r.data.vendor.zoho_id === '6020',
+      'printer serial -> Zoho purchase bill, supplier linked from Zoho', JSON.stringify(r.data).slice(0, 300));
+    r = await owner('GET', '/api/conversions/zoho/serial-bill?item=1001&sn=T6EV3422603072');
+    ok(r.data.found && r.data.bill.billNumber === 'AISPL/0101', 'serials written as text on the bill also match');
+    r = await owner('GET', '/api/conversions/zoho/serial-bill?item=1001&sn=NOTONABILL');
+    ok(r.status === 200 && r.data.found === false, 'serial not on any bill (opening stock): found false');
+
     // Auto send: saved conversion goes to Zoho, is read back and compared
     r = await owner('PUT', '/api/settings/zoho-writeback', { mode: 'live', auto: true, autoUsers: [] });
     ok(r.status === 422 && /Choose who/.test(r.data.error || ''), 'auto send needs a list of users');

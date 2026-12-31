@@ -164,7 +164,9 @@ export default function Conversions({ user }) {
 // ---------------------------------------------------------------- new / edit
 export function ConversionForm({ user, boot, reloadBoot, id }) {
   const toast = useToast();
-  const [conv, setConv] = useState({ done_date: todayISO(), types: [], oem_ref: '', notes: '' });
+  const [conv, setConv] = useState({ done_date: todayISO(), types: [], oem_ref: '', notes: '', customer_zoho_id: '', customer_name: '', customer_gstin: '', customer_place: '' });
+  const [custInfo, setCustInfo] = useState(null); // full Zoho details of the chosen customer
+  const [billNote, setBillNote] = useState({}); // printer key -> { tone, text } from the Zoho purchase bill lookup
   const [printers, setPrinters] = useState([newPrinter()]);
   const [vendors, setVendors] = useState(boot.masters.vendors || []);
   const [loaded, setLoaded] = useState(!id);
@@ -180,7 +182,8 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
     if (!id) return;
     get(`/api/conversions/${id}`).then((r) => {
       const c = r.conversion;
-      setConv({ done_date: c.done_date, types: c.types, oem_ref: c.oem_ref || '', notes: c.notes || '' });
+      setConv({ done_date: c.done_date, types: c.types, oem_ref: c.oem_ref || '', notes: c.notes || '',
+        customer_zoho_id: c.customer_zoho_id || '', customer_name: c.customer_name || c.printers?.[0]?.customer_name || '', customer_gstin: c.customer_gstin || '', customer_place: c.customer_place || '' });
       setPrinters(c.printers.map((p) => newPrinter({
         printer_sn: p.printer_sn, model_from: p.model_from || '', model_to: p.model_to || '', model_to_id: p.model_to_id || '', customer_name: p.customer_name || '',
         vendor_id: p.vendor_id || '', purchase_invoice_no: p.purchase_invoice_no || '', purchase_invoice_date: p.purchase_invoice_date || '',
@@ -218,12 +221,23 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
       setPrinters((ps) => ps.map((x) => (x.key !== p.key ? x : {
         ...x,
         model_from: x.model_from || r.model || '',
-        customer_name: x.customer_name || r.customer || '',
         vendor_id: x.vendor_id || r.purchase?.vendor_id || '',
         purchase_invoice_no: x.purchase_invoice_no || r.purchase?.purchase_invoice_no || '',
         purchase_invoice_date: x.purchase_invoice_date || r.purchase?.purchase_invoice_date || '',
       })));
     } catch { /* lookup is a convenience */ }
+  }
+  // Printer serial picked: purchase bill from Zoho gives the supplier, bill number and date.
+  async function billFor(p, sn) {
+    if (!p.from_item.id || !sn) return;
+    setBillNote((b) => ({ ...b, [p.key]: { tone: 'muted', text: 'Finding the purchase bill in Zoho…' } }));
+    try {
+      const r = await get(`/api/conversions/zoho/serial-bill?item=${encodeURIComponent(p.from_item.id)}&sn=${encodeURIComponent(sn)}`);
+      if (!r.found) { setBillNote((b) => ({ ...b, [p.key]: { tone: 'warn-text', text: 'No purchase bill with this serial in Zoho (opening stock?). Enter the supplier and invoice by hand.' } })); lookup({ ...p, printer_sn: sn }); return; }
+      if (r.vendors) setVendors(r.vendors);
+      setPrinters((ps) => ps.map((x) => (x.key !== p.key ? x : { ...x, vendor_id: r.vendor?.id || x.vendor_id, purchase_invoice_no: r.bill.billNumber || x.purchase_invoice_no, purchase_invoice_date: r.bill.date || x.purchase_invoice_date })));
+      setBillNote((b) => ({ ...b, [p.key]: { tone: 'ok-text', text: `From Zoho bill ${r.bill.billNumber}${r.bill.date ? ` of ${fmtDate(r.bill.date)}` : ''}: ${r.bill.vendorName}` } }));
+    } catch (e) { setBillNote((b) => ({ ...b, [p.key]: { tone: 'err-text', text: e.message } })); lookup({ ...p, printer_sn: sn }); }
   }
   function addPrinter() {
     const last = printers[printers.length - 1];
@@ -277,6 +291,14 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
       {errors.form && <div className="formerror" style={{ marginBottom: 12 }}>{errors.form}</div>}
 
       <section className="panel">
+        <h2>Customer</h2>
+        <p className="small muted" style={{ marginTop: 0 }}>All printers on this conversion go to this customer. Details come from Zoho Books.</p>
+        <ZohoCustomerPick value={conv} info={custInfo} error={errors.customer}
+          onPick={(c) => { setCustInfo(c); setConv((x) => ({ ...x, customer_zoho_id: c.id, customer_name: c.name, customer_gstin: c.gstin || '', customer_place: [c.city, c.state].filter(Boolean).join(', ') })); }}
+          onClear={() => { setCustInfo(null); setConv((x) => ({ ...x, customer_zoho_id: '', customer_name: '', customer_gstin: '', customer_place: '' })); }} />
+      </section>
+
+      <section className="panel">
         <h2>What was done</h2>
         <div className="fields">
           <Field label="Date done" required error={errors.done_date}><input type="date" value={conv.done_date} max={todayISO()} onChange={(e) => setConv({ ...conv, done_date: e.target.value })} /></Field>
@@ -299,31 +321,37 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
               {printers.length > 1 && <button type="button" className="iconbtn" aria-label={`Remove printer ${i + 1}`} title="Remove this printer" onClick={() => setPrinters((ps) => ps.filter((x) => x.key !== p.key))}><Icon name="x" size={18} /></button>}
             </div>
             <div className="fields">
-              <Field label="Original model in Zoho" hint="Type part of the name or part code, e.g. T6204e" className="wide">
+              <Field label="1. Original model (Zoho)" required error={errors[`p${i}.model_from`]} hint="Type part of the name or part code, e.g. T6204e" className="wide">
                 <ZohoItemPick item={p.from_item} label={`original model of printer ${i + 1}`} onPick={(it) => setP(p.key, { from_item: it, model_from: it.id ? shortModel(it.name) : p.model_from })} />
               </Field>
-              <Field label="Printer serial" required error={errors[`p${i}.printer_sn`]} hint={p.from_item.id ? 'Pick from Zoho stock or type it' : 'Choose the Zoho model above to pick from stock'}>
-                <ZohoSerialPick itemId={p.from_item.id} value={p.printer_sn} label={`serial of printer ${i + 1}`}
-                  onChange={(v) => setP(p.key, { printer_sn: v })} onPick={(v) => { setP(p.key, { printer_sn: v }); setTimeout(() => lookup({ ...p, printer_sn: v }), 0); }} onBlur={() => lookup(p)} />
-              </Field>
-              <Field label="Customer" hint="From the care pack register"><input type="text" value={p.customer_name} onChange={(e) => setP(p.key, { customer_name: e.target.value })} /></Field>
-              <Field label="Original model" required error={errors[`p${i}.model_from`]}>
+              {!p.from_item.id && p.model_from && <Field label="Original model (typed earlier)" hint="Not linked to Zoho: choose the Zoho model above">
                 <Suggest value={p.model_from} onChange={(v) => setP(p.key, { model_from: v })} options={models} onPick={(o) => setP(p.key, { model_from: o.label })} />
+              </Field>}
+              <Field label="2. Printer serial (Zoho stock)" required error={errors[`p${i}.printer_sn`]} hint={p.from_item.id ? 'Click the box to pick from the serials of this model in Zoho stock' : 'Choose the original model first'} className="wide">
+                <ZohoSerialPick autoLoad itemId={p.from_item.id} value={p.printer_sn} label={`serial of printer ${i + 1}`}
+                  onChange={(v) => setP(p.key, { printer_sn: v })} onPick={(v) => { setP(p.key, { printer_sn: v }); billFor(p, v); }} onBlur={() => { if (!p.vendor_id) lookup(p); }} />
               </Field>
-              <Field label="Converted to model in Zoho" hint="Optional: the Zoho item it becomes">
+            </div>
+            <div className="cvbuy">
+              <div className="cvbuy-h">3. Purchase (from the Zoho bill of this serial){billNote[p.key] && <span className={`small ${billNote[p.key].tone}`} style={{ marginLeft: 8, fontWeight: 400 }}>{billNote[p.key].text}</span>}</div>
+              <div className="fields">
+                <Field label="Supplier (bought from)" error={errors[`p${i}.vendor_id`]}>{vendorSelect(p.vendor_id, (v) => setP(p.key, { vendor_id: v }), `supplier of printer ${i + 1}`)}</Field>
+                <Field label="Purchase invoice no."><input type="text" value={p.purchase_invoice_no} onChange={(e) => setP(p.key, { purchase_invoice_no: e.target.value })} /></Field>
+                <Field label="Invoice date" error={errors[`p${i}.purchase_invoice_date`]}><input type="date" value={p.purchase_invoice_date} max={todayISO()} onChange={(e) => setP(p.key, { purchase_invoice_date: e.target.value })} /></Field>
+              </div>
+            </div>
+            <div className="fields">
+              <Field label="4. Converted to model (Zoho)" required={conv.types.includes('Model change')} error={errors[`p${i}.model_to`]} className="wide"
+                hint={p.printer_sn ? <>Same printer serial goes into the new model: <b className="mono">{p.printer_sn}</b></> : 'Leave empty if the model did not change'}>
                 <ZohoItemPick item={p.to_item} label={`converted model of printer ${i + 1}`} onPick={(it) => {
                   const short = it.id ? shortModel(it.name) : '';
                   const m = models.find((o) => o.label.toUpperCase() === short.toUpperCase());
-                  setP(p.key, { to_item: it, ...(it.id ? { model_to: m ? m.label : short, model_to_id: m ? m.id : '' } : {}) });
+                  setP(p.key, { to_item: it, ...(it.id ? { model_to: m ? m.label : short, model_to_id: m ? m.id : '' } : { model_to: '', model_to_id: '' }) });
                 }} />
               </Field>
-              <Field label="Converted to model" required={conv.types.includes('Model change')} error={errors[`p${i}.model_to`]}
-                hint={can.manage(user) ? <button type="button" className="linkbtn" onClick={() => setAddModel({ onDone: (code) => setP(p.key, { model_to: code }) })}>Add a new model</button> : 'Leave empty if the model did not change'}>
+              {!p.to_item.id && p.model_to && <Field label="Converted to model (typed earlier)" hint="Not linked to Zoho: choose the Zoho model above">
                 <Suggest value={p.model_to} onChange={(v) => setP(p.key, { model_to: v, model_to_id: '' })} options={models} onPick={(o) => setP(p.key, { model_to: o.label, model_to_id: o.id })} />
-              </Field>
-              <Field label="Supplier (bought from)" error={errors[`p${i}.vendor_id`]}>{vendorSelect(p.vendor_id, (v) => setP(p.key, { vendor_id: v }), `supplier of printer ${i + 1}`)}</Field>
-              <Field label="Purchase invoice no."><input type="text" value={p.purchase_invoice_no} onChange={(e) => setP(p.key, { purchase_invoice_no: e.target.value })} /></Field>
-              <Field label="Invoice date" error={errors[`p${i}.purchase_invoice_date`]}><input type="date" value={p.purchase_invoice_date} max={todayISO()} onChange={(e) => setP(p.key, { purchase_invoice_date: e.target.value })} /></Field>
+              </Field>}
             </div>
             {ck?.notes?.length > 0 && <div className="dupnotes" style={{ margin: '4px 0 10px' }}>{ck.notes.map((n, k) => <div key={k} className={n.tone}>{n.text}</div>)}</div>}
 
@@ -366,6 +394,60 @@ export function ConversionForm({ user, boot, reloadBoot, id }) {
       {addModel && <EditDialog kind="models" record={{ active: true }} masters={boot.masters} onClose={() => setAddModel(null)}
         onSaved={async (rec) => { await reloadBoot(); addModel.onDone(rec?.code || ''); setAddModel(null); toast('Model added'); }} />}
     </form>
+  );
+}
+
+// Customer from Zoho Books: search, pick, show the details from Zoho.
+function ZohoCustomerPick({ value, info, error, onPick, onClear }) {
+  const [q, setQ] = useState('');
+  const [list, setList] = useState(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState('');
+  const [details, setDetails] = useState(info);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => { setDetails(info); }, [info]);
+  // Editing: load the saved customer's details from Zoho once.
+  useEffect(() => {
+    if (!value.customer_zoho_id || details) return;
+    get(`/api/conversions/zoho/customers?id=${encodeURIComponent(value.customer_zoho_id)}`).then((r) => setDetails(r.customer)).catch(() => {});
+  }, [value.customer_zoho_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  function search(text) {
+    setQ(text);
+    clearTimeout(timer.current);
+    if (text.trim().length < 2) { setList(null); setNote(''); return; }
+    timer.current = setTimeout(async () => {
+      setBusy('search'); setNote('');
+      try { const r = await get(`/api/conversions/zoho/customers?q=${encodeURIComponent(text.trim())}`); setList(r.customers); if (!r.customers.length) setNote('No customer with that name in Zoho'); }
+      catch (e) { setList(null); setNote(e.message); } finally { setBusy(''); }
+    }, 350);
+  }
+  async function pick(c) {
+    setBusy(c.id);
+    try { const r = await get(`/api/conversions/zoho/customers?id=${encodeURIComponent(c.id)}`); setList(null); setQ(''); onPick(r.customer); }
+    catch (e) { setNote(e.message); } finally { setBusy(''); }
+  }
+  if (value.customer_name) {
+    const d = details || {};
+    return (
+      <div className="custcard">
+        <div className="spread"><b>{value.customer_name}</b><button type="button" className="btn ghost small" onClick={onClear}>Change</button></div>
+        <div className="small muted">{[value.customer_gstin && `GSTIN ${value.customer_gstin}`, d.address, d.city || value.customer_place, d.state, d.postal].filter(Boolean).join(' · ') || (value.customer_zoho_id ? 'Loading details from Zoho…' : 'Not linked to Zoho')}</div>
+        {(d.contactName || d.email || d.phone) && <div className="small">{[d.contactName, d.email, d.phone].filter(Boolean).join(' · ')}</div>}
+      </div>
+    );
+  }
+  return (
+    <div>
+      <Field label="Search customer in Zoho" error={error}><input type="search" value={q} onChange={(e) => search(e.target.value)} placeholder="Type at least 2 letters of the name…" autoComplete="off" /></Field>
+      {busy === 'search' && <p className="small muted" style={{ margin: '4px 0 0' }}>Searching Zoho…</p>}
+      {note && <p className={`small ${/permission|grant|not set up|not connected/i.test(note) ? 'err-text' : 'muted'}`} style={{ margin: '4px 0 0' }}>{note}</p>}
+      {list?.length > 0 && <ul className="zv-list">{list.map((c) => (
+        <li key={c.id}><button type="button" disabled={!!busy} onClick={() => pick(c)}>
+          <b>{c.name}</b><small className="muted">{[c.gstin && `GSTIN ${c.gstin}`, c.email, c.phone].filter(Boolean).join(' · ') || '—'}</small>
+          {busy === c.id && <small>Loading…</small>}
+        </button></li>))}</ul>}
+    </div>
   );
 }
 
@@ -747,10 +829,18 @@ function ZohoItemPick({ item, onPick, label, small }) {
 
 // Serial input with a list of the Zoho item's serials in stock. Typing filters the list; any serial can still be typed.
 const serialCache = new Map();
-function ZohoSerialPick({ itemId, value, onChange, onPick, onBlur, label }) {
+function ZohoSerialPick({ itemId, value, onChange, onPick, onBlur, label, autoLoad }) {
   const [state, setState] = useState({ list: null, err: '', busy: false });
   const [open, setOpen] = useState(false);
-  useEffect(() => { setState({ list: serialCache.get(itemId) || null, err: '', busy: false }); }, [itemId]);
+  useEffect(() => {
+    setState({ list: serialCache.get(itemId) || null, err: '', busy: false });
+    // Printer serials: load the Zoho stock list as soon as the model is chosen (shown when the box is clicked).
+    if (autoLoad && itemId && !serialCache.has(itemId)) {
+      setState({ list: null, err: '', busy: true });
+      get(`/api/conversions/zoho/serials?item=${encodeURIComponent(itemId)}`).then((r) => { serialCache.set(itemId, r.serials); setState({ list: r.serials, err: '', busy: false }); })
+        .catch((e) => setState({ list: null, err: e.message, busy: false }));
+    }
+  }, [itemId]); // eslint-disable-line react-hooks/exhaustive-deps
   async function load(force) {
     if (!itemId) return;
     if (!force && serialCache.has(itemId)) { setState({ list: serialCache.get(itemId), err: '', busy: false }); setOpen(true); return; }

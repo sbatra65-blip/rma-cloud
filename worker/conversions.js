@@ -55,6 +55,7 @@ export const conversionMethods = {
     addCols('conversion_printers', ['from_item_id', 'from_item_sku', 'from_item_name', 'to_item_id', 'to_item_sku', 'to_item_name']);
     addCols('conversion_parts', ['old_item_id', 'old_item_sku', 'old_item_name', 'new_item_id', 'new_item_sku', 'new_item_name']);
     addCols('vendors', ['zoho_id']);
+    addCols('conversions', ['customer_zoho_id', 'customer_name', 'customer_gstin', 'customer_place']);
     this.sql.exec('CREATE INDEX IF NOT EXISTS conv_printer_sn ON conversion_printers(printer_sn_norm)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS conv_part_new ON conversion_parts(new_sn_norm)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS conv_part_old ON conversion_parts(old_sn_norm)');
@@ -87,6 +88,38 @@ export const conversionMethods = {
     this.audit(user, 'create', 'vendors', vendor.id, { name: v.name });
     return { vendor, vendors: this.vendorList() };
   },
+  // Customers straight from Zoho Books (the converted printers go to them).
+  async convZohoCustomers(user, { q }) {
+    this.convReady();
+    const text = String(q || '').trim();
+    if (text.length < 2) return { customers: [] };
+    if (this.env.ZOHO_DEV_BASE) (await import('./zoho.js')).useZohoDev(this.env.ZOHO_DEV_BASE);
+    return { customers: await (await this.zoho()).customerSearch(text) };
+  },
+  async convZohoCustomer(user, { id }) {
+    this.convReady();
+    const zid = String(id || '').replace(/\D/g, '').slice(0, 30);
+    if (!zid) throw new ValidationError({ customer: 'Choose a customer from Zoho' });
+    if (this.env.ZOHO_DEV_BASE) (await import('./zoho.js')).useZohoDev(this.env.ZOHO_DEV_BASE);
+    const d = await (await this.zoho()).customerGet(zid);
+    if (!d) throw new ValidationError({ customer: 'That customer is no longer in Zoho' });
+    return { customer: d };
+  },
+  // Printer serial picked from Zoho stock: find the purchase bill it came in on (supplier, bill no., date).
+  // The supplier is added to / linked in Masters → Vendors from Zoho.
+  async convZohoSerialBill(user, { itemId, sn }) {
+    this.convReady();
+    if (this.env.ZOHO_DEV_BASE) (await import('./zoho.js')).useZohoDev(this.env.ZOHO_DEV_BASE);
+    const z = await this.zoho();
+    const b = await z.billForSerial(String(itemId || '').replace(/\D/g, ''), String(sn || '').trim());
+    if (!b) return { found: false };
+    let vendor = null;
+    if (b.vendorId) {
+      try { vendor = (await this.convVendorFromZoho(user, { zohoId: b.vendorId })).vendor; } catch { vendor = null; }
+    }
+    return { found: true, bill: b, vendor, vendors: this.vendorList() };
+  },
+
   // Suppliers straight from Zoho Books (contacts of type vendor), so nobody has to type them.
   async convZohoVendors(user, { q }) {
     this.convReady();
@@ -248,7 +281,11 @@ export const conversionMethods = {
         }),
       };
     });
-    return { done_date, types, oem_ref: clean(c.oem_ref, 120) || null, notes: String(c.notes || '').trim().slice(0, 2000) || null, printers: out };
+    // Customer the converted printers go to (picked from Zoho on the form); copied onto every printer.
+    const customer = { zoho_id: String(c.customer_zoho_id || '').replace(/\D/g, '').slice(0, 30) || null, name: clean(c.customer_name, 200) || null,
+      gstin: /^[0-9A-Z]{15}$/.test(String(c.customer_gstin || '').toUpperCase()) ? String(c.customer_gstin).toUpperCase() : null, place: clean(c.customer_place, 120) || null };
+    if (customer.name) for (const p of out) p.customer_name = customer.name;
+    return { done_date, types, oem_ref: clean(c.oem_ref, 120) || null, notes: String(c.notes || '').trim().slice(0, 2000) || null, printers: out, customer };
   },
   nextConvNo(done_date) {
     const ym = done_date.slice(2, 4) + done_date.slice(5, 7);
@@ -268,6 +305,7 @@ export const conversionMethods = {
       const old = this.convRow(cid);
       this.sql.exec('UPDATE conversions SET done_date = ?, types = ?, oem_ref = ?, notes = ?, updated_at = ?, updated_by = ? WHERE id = ?',
         v.done_date, JSON.stringify(v.types), v.oem_ref, v.notes, now, user.name, cid);
+      if (v.customer.name || old.customer_name) this.sql.exec('UPDATE conversions SET customer_zoho_id = ?, customer_name = ?, customer_gstin = ?, customer_place = ? WHERE id = ?', v.customer.zoho_id, v.customer.name, v.customer.gstin, v.customer.place, cid);
       this.sql.exec('DELETE FROM conversion_parts WHERE conversion_id = ?', cid);
       this.sql.exec('DELETE FROM conversion_printers WHERE conversion_id = ?', cid);
       this.audit(user, 'update', 'conversion', cid, { conv_no: old.conv_no, printers: v.printers.length });
@@ -276,6 +314,7 @@ export const conversionMethods = {
       this.sql.exec(`INSERT INTO conversions (conv_no, done_date, types, oem_ref, notes, status, created_at, created_by, updated_at, updated_by)
         VALUES (?,?,?,?,?,'DONE',?,?,?,?)`, no, v.done_date, JSON.stringify(v.types), v.oem_ref, v.notes, now, user.name, now, user.name);
       cid = this.one('SELECT last_insert_rowid() AS id').id;
+      if (v.customer.name) this.sql.exec('UPDATE conversions SET customer_zoho_id = ?, customer_name = ?, customer_gstin = ?, customer_place = ? WHERE id = ?', v.customer.zoho_id, v.customer.name, v.customer.gstin, v.customer.place, cid);
       this.audit(user, 'create', 'conversion', cid, { conv_no: no, printers: v.printers.length });
     }
     v.printers.forEach((p, i) => {

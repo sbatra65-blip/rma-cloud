@@ -938,6 +938,8 @@ async function handle(request, env, ctx) {
     if (path === '/api/conversions/check' && method === 'POST') return respond(await ccall(env, user, 'convCheck', await body(request)));
     if (path === '/api/conversions/vendors' && method === 'POST') return respond(await ccall(env, user, 'convVendorAdd', await body(request)));
     if (path === '/api/conversions/zoho/vendors' && method === 'GET') return respond(await ccall(env, user, 'convZohoVendors', { q: q.q }));
+    if (path === '/api/conversions/zoho/customers' && method === 'GET') return respond(await ccall(env, user, q.id ? 'convZohoCustomer' : 'convZohoCustomers', { q: q.q, id: q.id }));
+    if (path === '/api/conversions/zoho/serial-bill' && method === 'GET') return respond(await ccall(env, user, 'convZohoSerialBill', { itemId: q.item, sn: q.sn }));
     if (path === '/api/conversions/vendors/zoho' && method === 'POST') return respond(await ccall(env, user, 'convVendorFromZoho', await body(request)));
     m = path.match(/^\/api\/conversions\/(\d{1,12})$/);
     if (m && method === 'GET') return respond(await ccall(env, user, 'convGet', { id: m[1] }));
