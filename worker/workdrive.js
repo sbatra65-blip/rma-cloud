@@ -162,7 +162,8 @@ export const workdriveMethods = {
         return backupCounts(data);
       };
       // 1) Daily data ZIP (small; once a day)
-      if (this.wdMeta('data_day') !== day && time()) { st.dataZip = await dataZip('Daily', day); this.wdMeta('data_day', day); }
+      if (this.wdMeta('data_day') !== day && time()) { st.dataZip = await dataZip('Daily', day); this.wdMeta('data_day', day); this.wdMeta('data_at', Date.now()); }
+      st.dataDay = this.wdMeta('data_day'); st.dataAt = Number(this.wdMeta('data_at')) || null;
       // 2) Weekly full starts on Sunday and carries on until every file is copied
       if (isSunday(start) && this.wdMeta('week') !== day) { this.wdMeta('week', day); this.wdMeta('week_data', null); this.sql.exec("DELETE FROM wd_sent WHERE key LIKE 'w:%'"); this.wdMeta('week_done', null); }
       const week = this.wdMeta('week');
@@ -177,11 +178,10 @@ export const workdriveMethods = {
           const f = this.exportFile({ kind: it.kind, id: it.id });
           let bytes = f?.bytes || null;
           if (f && f.store === 'r2' && this.env.FILES) { const o = await this.env.FILES.get(`co/${this.wdMeta('companyId')}/photo/${it.id}`); bytes = o ? await o.arrayBuffer() : null; }
-          if (bytes) {
-            folderId ||= await filesFolder(kind, d);
-            await wd.upload(folderId, it.name, bytes, f.mime);
-            n++;
-          }
+          if (!bytes) { st.missing = (st.missing || 0) + 1; continue; } // file not readable now: try again next run
+          folderId ||= await filesFolder(kind, d);
+          await wd.upload(folderId, it.name, bytes, f.mime);
+          n++;
           this.sql.exec('INSERT OR REPLACE INTO wd_sent (key, at) VALUES (?, ?)', key, Date.now());
         }
         return n;
@@ -189,6 +189,7 @@ export const workdriveMethods = {
       // Daily: only what is new since the last run (key "d:" = already in a daily folder)
       st.uploaded += await send('Daily', day, 'd:', items);
       st.pending = items.filter((i) => !this.one('SELECT 1 AS x FROM wd_sent WHERE key = ?', `d:${i.key}`)).length;
+      st.total = items.length; st.inDrive = items.length - st.pending;
       if (week && !this.wdMeta('week_done')) {
         if (!this.wdMeta('week_data') && time()) { await dataZip('Weekly full', week); this.wdMeta('week_data', '1'); }
         const n = await send('Weekly full', week, `w:${week}:`, items);

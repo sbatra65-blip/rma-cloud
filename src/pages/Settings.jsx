@@ -645,8 +645,10 @@ function WorkDrivePanel() {
       {last?.full && <div className="formerror" style={{ marginTop: 8 }}><b>Your Zoho WorkDrive storage is full.</b> The backup is paused until more space is bought (Zoho WorkDrive → Admin Console → Storage). Admins get an email once a day while it stays full. Everything waiting is copied automatically on the next run after that.</div>}
       {last && <p className={`small ${last.ok ? 'muted' : 'err-text'}`} style={{ marginTop: 8 }}>
         Last run {fmtMs(last.at, true)} ({last.how}{last.by ? `, ${last.by}` : ''}): {last.ok
-          ? `${last.dataZip ? 'data ZIP saved, ' : ''}${last.uploaded} file${last.uploaded === 1 ? '' : 's'} copied${last.pending ? `, ${last.pending} still to copy` : ''}${last.weekly ? ` · Weekly full ${last.weekly.day}: ${last.weekly.done ? 'complete' : `${last.weekly.left} left`}` : ''}.`
-          : last.error}</p>}
+          ? `${last.dataZip ? 'data ZIP saved, ' : ''}${last.uploaded ? `${last.uploaded} file${last.uploaded === 1 ? '' : 's'} copied` : 'nothing new to copy'}${last.pending ? `, ${last.pending} still to copy` : ''}.`
+          : last.error}
+        {last.ok && <><br />{last.dataAt ? `Today's data ZIP: saved ${fmtMs(last.dataAt, true)}. ` : ''}{last.total != null ? `Photos/PDFs/files in WorkDrive: ${last.inDrive} of ${last.total}.` : ''}
+          {last.weekly ? ` Weekly full ${last.weekly.day}: ${last.weekly.done ? 'complete' : `${last.weekly.left} left`}.` : ''}{last.missing ? ` ${last.missing} file(s) could not be read; they are tried again next run.` : ''}</>}</p>}
     </section>
   );
 }
